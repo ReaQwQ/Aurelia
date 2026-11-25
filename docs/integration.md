@@ -14,6 +14,7 @@ CMake 3.21 or later is required. Use the same Dear ImGui revision, compiler ABI,
 | `AURELIA_BUILD_TESTS` | Unit, lifecycle, embedding and platform-appropriate integration tests. |
 | `AURELIA_ENABLE_D3D11_EFFECTS` | Enables the separate `aurelia::effects_d3d11` target on Windows. |
 | `AURELIA_ENABLE_GPU_SMOKE` | Runs the Windows demo's native render/present smoke test when demo and tests are enabled. |
+| `AURELIA_ENABLE_SVG` | Builds the optional `aurelia::svg` archive. See the [SVG guide](svg.md). |
 
 Tests default to ON in a top-level build. D3D11 effects default to ON in a top-level Windows build. The demo defaults to ON there when effects are enabled and Aurelia manages ImGui. The three options default to OFF for dependencies. Without an existing ImGui target, Aurelia uses the supplied checkout, a vendored `external/imgui` checkout, or FetchContent, in that order.
 

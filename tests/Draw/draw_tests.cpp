@@ -48,7 +48,6 @@ int main() {
         AureliaContext ui(imgui);
         assert(throws([&] { Draw<Shape::FilledRect>(rect,Fill{IM_COL32_WHITE}); }));
         ImGui::NewFrame(); ui.beginFrame();
-        // Draw in screen coordinates inside the window clip.
         ImGui::SetNextWindowPos({40.0f, 40.0f}, ImGuiCond_Always);
         ImGui::SetNextWindowSize({400.0f, 300.0f}, ImGuiCond_Always);
         const bool visible = ImGui::Begin("Draw QA", nullptr,

@@ -5,7 +5,7 @@ if(EXISTS "${PROJECT_ROOT}/include")
     message(FATAL_ERROR "The legacy include/ directory must not be restored")
 endif()
 foreach(component IN ITEMS Core/context Controls/controls Layout/layout Draw/draw Render/renderer
-        Animation/animation Animation/search_reveal Animation/popup_motion Scroll/scrollbar Style/ui_mode Notifications/toast Fonts/font Effects/effect_plan Effects/composition_plan Layout/flex_grid Layout/layout_tree Window/window)
+        Animation/animation Animation/search_reveal Animation/popup_motion Scroll/scrollbar Style/ui_mode Notifications/toast Fonts/font Effects/effect_plan Effects/composition_plan Layout/flex_grid Layout/layout_tree Window/window Svg/svg)
     foreach(extension IN ITEMS hpp cpp)
         if(NOT EXISTS "${PROJECT_ROOT}/src/${component}.${extension}")
             message(FATAL_ERROR "Missing co-located component: src/${component}.${extension}")

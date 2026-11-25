@@ -16,6 +16,7 @@
 #include <Notifications/toast.hpp>
 #include <Window/window.hpp>
 #include <Scroll/scrollbar.hpp>
+#include <Svg/svg.hpp>
 #include <string>
 #include <unordered_map>
 #include <memory>
@@ -49,6 +50,7 @@ public:
     void rect(Rect bounds, ImU32 color, float rounding = 0, float thickness = 1) const;
     void filledRect(Rect bounds, ImU32 color, float rounding = 0) const;
     void text(ImVec2 position, std::string_view text, ImU32 color) const;
+    void svg(const SvgHandle& handle, Rect bounds, ImU32 tint = IM_COL32_WHITE) const;
 
 private:
     friend class AureliaContext;
@@ -111,8 +113,8 @@ public:
     explicit AureliaContext(ImGuiContext* imgui);
     ~AureliaContext() noexcept;
 
-    // A null argument creates an owned context. A non-null argument borrows it.
-    // Leaves the previously current ImGui context selected in either case.
+    // Null creates an owned ImGui context. A borrowed context must outlive Aurelia.
+    // Initialization preserves the current ImGui context.
     void initialize(ImGuiContext* imgui = nullptr);
     // Call after renderer callbacks finish. During a callback this leaves the context active.
     void shutdown() noexcept;
@@ -137,6 +139,7 @@ public:
     [[nodiscard]] DrawView background() const;
     [[nodiscard]] DrawView foreground() const;
     [[nodiscard]] DrawView draw() const;
+    [[nodiscard]] SvgCache& svg();
     void endFrame();
     // Closes remaining Aurelia scopes without painting their end-of-panel effects.
     // Call before ImGui::EndFrame()/Render(), with the same current ImGui context.
@@ -334,6 +337,8 @@ public:
 
     Response button(const char* label);
     Response button(const char* label, ButtonOptions options);
+    void icon(const SvgHandle& handle, SvgIconOptions options = {});
+    Response iconButton(const char* label, const SvgHandle& handle, SvgButtonOptions options = {});
     Response checkbox(const char* label, bool& value);
     void progressBar(float fraction, std::string_view label = {});
     void spacer(float height);
@@ -481,6 +486,7 @@ public:
 private:
     friend Widget RegisterDrawWidget(const char*, Rect, Rect, bool, bool);
     friend class DrawView;
+    friend void DrawTo(ImDrawList&, const SvgHandle&, Rect, ImU32);
     struct InputResult {
         Response response{};
         bool pressed = false;
@@ -526,8 +532,12 @@ private:
     void unwindWindowScopes() noexcept;
     [[nodiscard]] Scope flow(FlowOptions options, bool horizontal);
     ImVec2 textMetrics(std::string_view,FontRole,float,bool,float width = 0) const;
-    [[nodiscard]] ImVec2 buttonMetrics(std::string_view,ButtonOptions) const;
+    [[nodiscard]] ImVec2 buttonMetrics(std::string_view, ButtonOptions, float leadingWidth = 0) const;
+    Response buttonItem(const char*, ButtonOptions, float leadingWidth, Rect* drawnBounds);
+    [[nodiscard]] Rect iconBounds(ImVec2 size);
     std::shared_ptr<void> lifetime_;
+    std::shared_ptr<SvgCache> svg_;
+    void (*discardSvgFrame_)(SvgCache&, int) noexcept = nullptr;
     std::unique_ptr<ScopedState> scoped_;
     std::optional<FontRole> scopedFont_;
     bool rootLayout_ = false;

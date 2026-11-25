@@ -169,7 +169,6 @@ void arrange(const Measured& m, Rect bounds, TreeResult& out, FlexScratch& scrat
         std::vector<GridItem> cells;
         cells.reserve(m.children.size());
         for (std::size_t i=0;i<m.children.size();++i) {
-            // Re-measure at allocated width, including nested responsive grids.
             const auto& child=m.children[i];
             const float height=child.widthSensitive ?
                 responsiveHeight(*child.source,{tracks.items[i].width(),bounds.height()}) : child.size.y;

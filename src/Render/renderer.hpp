@@ -35,6 +35,7 @@ struct ButtonPaintData {
     InteractionState interaction;
     float hoverProgress = 0.0f;
     ButtonOptions options{};
+    float leadingWidth = 0.0f;
 };
 
 struct TogglePaintData {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Aurelia VERSION 0.1.0 LANGUAGES CXX)
+project(Aurelia VERSION 0.2.0 LANGUAGES CXX)
 
 set(AURELIA_IMGUI_DIR "" CACHE PATH "Optional path to a Dear ImGui v1.92.9b checkout")
 set(AURELIA_IMGUI_TARGET "" CACHE STRING "Existing Dear ImGui v1.92.9b target")
@@ -15,6 +15,7 @@ if(AURELIA_WINDOWS_DEFAULT AND AURELIA_ENABLE_D3D11_EFFECTS AND NOT AURELIA_IMGU
 endif()
 option(AURELIA_BUILD_EXAMPLE "Build the Win32 + D3D11 example" ${AURELIA_EXAMPLE_DEFAULT})
 option(AURELIA_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
+option(AURELIA_ENABLE_SVG "Build optional SVG support" OFF)
 option(AURELIA_ENABLE_GPU_SMOKE "Include native D3D11 startup smoke test (Windows only)" OFF)
 
 if(CMAKE_CONFIGURATION_TYPES AND CMAKE_BUILD_TYPE)
@@ -124,6 +125,10 @@ else()
     target_link_libraries(aurelia PUBLIC aurelia_imgui)
 endif()
 
+if(AURELIA_ENABLE_SVG)
+    include(cmake/AureliaSvg.cmake)
+endif()
+
 # Keep Windows graphics dependencies out of the core.
 if(AURELIA_ENABLE_D3D11_EFFECTS)
     if(NOT WIN32)
@@ -137,7 +142,6 @@ if(AURELIA_ENABLE_D3D11_EFFECTS)
     install(FILES src/Effects/D3D11/blur.hlsl DESTINATION "${CMAKE_INSTALL_DATADIR}/aurelia")
     target_compile_features(aurelia_effects_dx11 PUBLIC cxx_std_20)
     aurelia_public_headers(aurelia_effects_dx11)
-    # Backend-only consumers also need gaussianWeights() from EffectsPlan.
     target_link_libraries(aurelia_effects_dx11 PUBLIC Aurelia::EffectsPlan PRIVATE d3d11 d3dcompiler)
 endif()
 
@@ -155,6 +159,11 @@ if(AURELIA_BUILD_EXAMPLE)
     )
     target_include_directories(aurelia_example PRIVATE "${AURELIA_IMGUI_SOURCE}/backends")
     target_link_libraries(aurelia_example PRIVATE Aurelia::Aurelia Aurelia::EffectsD3D11 d3d11 dxgi dwmapi imm32)
+    if(AURELIA_ENABLE_SVG)
+        target_sources(aurelia_example PRIVATE examples/win32_dx11/svg_gallery.cpp)
+        target_link_libraries(aurelia_example PRIVATE aurelia::svg)
+        target_compile_definitions(aurelia_example PRIVATE AURELIA_EXAMPLE_SVG)
+    endif()
 endif()
 
 if(AURELIA_BUILD_TESTS)
@@ -280,12 +289,10 @@ if(AURELIA_BUILD_TESTS)
     add_test(NAME aurelia_composition_plan_tests COMMAND aurelia_composition_plan_tests)
 
     add_executable(aurelia_effect_plan_tests tests/Effects/effect_plan_tests.cpp)
-    # Standalone pure-CPU test: no ImGui or D3D11 dependency required.
     target_link_libraries(aurelia_effect_plan_tests PRIVATE Aurelia::EffectsPlan)
     add_test(NAME aurelia_effect_plan_tests COMMAND aurelia_effect_plan_tests)
 
     if(AURELIA_ENABLE_D3D11_EFFECTS)
-        # Shader compilation needs no GPU.
         add_executable(aurelia_shader_compile_tests tests/Effects/shader_compile_tests.cpp)
         # Exercise the EffectsD3D11 -> EffectsPlan link.
         target_link_libraries(aurelia_shader_compile_tests PRIVATE Aurelia::EffectsD3D11)
@@ -300,9 +307,25 @@ if(AURELIA_BUILD_TESTS)
     target_link_libraries(aurelia_lifecycle_tests PRIVATE aurelia::aurelia)
     add_test(NAME aurelia_lifecycle_tests COMMAND aurelia_lifecycle_tests)
 
+    if(AURELIA_ENABLE_SVG)
+        add_executable(aurelia_svg_tests tests/Svg/svg_tests.cpp)
+        target_link_libraries(aurelia_svg_tests PRIVATE aurelia::svg)
+        add_test(NAME aurelia_svg_tests COMMAND aurelia_svg_tests)
+        if(AURELIA_ENABLE_D3D11_EFFECTS)
+            add_executable(aurelia_svg_dx11_tests tests/Svg/svg_dx11_tests.cpp)
+            target_include_directories(aurelia_svg_dx11_tests PRIVATE examples/win32_dx11)
+            target_link_libraries(aurelia_svg_dx11_tests PRIVATE aurelia::svg d3d11)
+            add_test(NAME aurelia_svg_dx11_tests COMMAND aurelia_svg_dx11_tests)
+        endif()
+    endif()
+
     if(WIN32)
         add_library(aurelia_test_plugin SHARED tests/Embedding/plugin.cpp)
         target_link_libraries(aurelia_test_plugin PRIVATE aurelia::aurelia)
+        if(AURELIA_ENABLE_SVG)
+            target_link_libraries(aurelia_test_plugin PRIVATE aurelia::svg)
+            target_compile_definitions(aurelia_test_plugin PRIVATE AURELIA_TEST_SVG)
+        endif()
         add_executable(aurelia_dll_reload_tests tests/Embedding/plugin_host.cpp)
         if(MINGW)
             target_link_options(aurelia_dll_reload_tests PRIVATE -municode)

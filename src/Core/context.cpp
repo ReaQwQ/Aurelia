@@ -125,7 +125,10 @@ AureliaContext::ManagedFrame::~ManagedFrame() noexcept {
     if (nativeFrame_ >= 0 && target_->FrameCount == nativeFrame_) {
         ImGui::SetCurrentContext(target_);
         ui_.cancelFrame();
-        if (target_->WithinFrameScope) ImGui::EndFrame();
+        if (target_->WithinFrameScope) {
+            ImGui::EndFrame();
+            if (ui_.svg_) ui_.discardSvgFrame_(*ui_.svg_, nativeFrame_);
+        }
     }
     ImGui::SetCurrentContext(previous_);
     managedContext = nullptr;
@@ -231,7 +234,7 @@ AureliaContext::InputResult AureliaContext::registerInput(
     const bool needsItem = interactive && hitBounds.width() != 0.0f && hitBounds.height() != 0.0f;
     if (needsItem && !lastItem_) lastItem_ = std::make_unique<ItemSnapshot>();
 
-    // Check for duplicate IDs before InvisibleButton affects input.
+    // Reject duplicate IDs before registering input.
     ImGui::PushID(this);
     struct PopId { ~PopId() { ImGui::PopID(); } } popId;
     const ImGuiID rawId = ImGui::GetID(key);
@@ -343,6 +346,7 @@ void AureliaContext::shutdown() noexcept {
         if (frameActive_) return;
     }
     fonts_.clear();
+    svg_.reset();
     layout_.clear();
     windowDragStates_.clear();
     panelScrollStates_.clear();
@@ -910,7 +914,6 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
             drag->position = clampWindowPosition(drag->position, size, viewport);
         position = drag->position;
     } else {
-        // A previously draggable window becomes fixed again when disabled.
         windowDragStates_.erase(id);
     }
 
@@ -1135,7 +1138,7 @@ bool AureliaContext::beginPanel(const char* id, ImVec2 size, ScrollbarOptions sc
         bounds.max = {bounds.min.x + size.x, bounds.min.y + size.y};
     }
 
-    // Scope the CHILD ID in the PARENT window. PushID must not cross BeginChild().
+    // Resolve the child ID before BeginChild changes the ID stack.
     ImGui::PushID(this);
     const WidgetId childId = ImGui::GetID(id);
     ImGui::PopID();
@@ -1270,12 +1273,17 @@ void AureliaContext::closePanel() noexcept {
 Response AureliaContext::button(const char* label) { return button(label,{}); }
 
 Response AureliaContext::button(const char* label, ButtonOptions options) {
+    return buttonItem(label, options, 0, nullptr);
+}
+
+Response AureliaContext::buttonItem(const char* label, ButtonOptions options, float leadingWidth, Rect* drawnBounds) {
     requirePanel();
     if (!label || !*label) throw std::invalid_argument("Aurelia: button needs a nonempty label");
     const auto caption = visibleLabel(label);
     const Rect bounds = layout_.horizontal()
-        ? layout_.allocate(theme_.metrics.buttonHeight*scale_,buttonMetrics(caption,options).x)
+        ? layout_.allocate(theme_.metrics.buttonHeight*scale_,buttonMetrics(caption,options,leadingWidth).x)
         : layout_.allocate(theme_.metrics.buttonHeight*scale_);
+    if (drawnBounds) *drawnBounds = bounds;
     const auto input = registerInput(label,bounds,true,options.disabled || options.loading,
         imgui_->NavCursorVisible && detail::stockButtonFocus(renderers_));
     const WidgetId id = input.response.id.value;
@@ -1283,7 +1291,9 @@ Response AureliaContext::button(const char* label, ButtonOptions options) {
     const float hover = theme_.motion.enabled ? animations_.animate<Spring>(WidgetID{id}, "hover",
         state.hovered ? 1.0f : 0.0f, theme_.motion.hover) : (state.hovered ? 1.0f : 0.0f);
     auto painter = paintContext();
-    paint(renderers_.button,painter, ButtonPaintData{id, bounds, caption, state, hover, ButtonOptions{options.style,input.disabled,options.loading,options.tooltip}});
+    auto paintOptions = options;
+    paintOptions.disabled = input.disabled;
+    paint(renderers_.button,painter, ButtonPaintData{id, bounds, caption, state, hover, paintOptions, leadingWidth});
     if (bounds.width() > 0 && !options.tooltip.empty()) tooltip(options.tooltip);
     auto response = input.response;
     response.clicked = input.pressed;
@@ -1349,14 +1359,14 @@ ImVec2 AureliaContext::measureText(std::string_view value,TextMeasureOptions opt
         throw std::invalid_argument("Aurelia: invalid wrap width");
     return textMetrics(value,options.font,options.fontSize,options.wrapWidth > 0,options.wrapWidth*scale_);
 }
-ImVec2 AureliaContext::buttonMetrics(std::string_view label,ButtonOptions options) const {
+ImVec2 AureliaContext::buttonMetrics(std::string_view label, ButtonOptions options, float leadingWidth) const {
     float width = layout_.depth() ? layout_.availableWidth() : (std::max)(0.0f,ImGui::GetContentRegionAvail().x);
     if (layout_.horizontal()) {
         const auto* end = label.empty() ? "" : label.data()+label.size();
         ImGui::PushFont(fonts_.get(FontRole::Label),theme_.typography.label);
         const auto size = ImGui::CalcTextSize(label.empty() ? end : label.data(),end,false);
         ImGui::PopFont();
-        width = (std::min)(width,size.x+(options.loading ? 56 : 24)*scale_);
+        width = (std::min)(width,size.x+(options.loading ? 56 : 24)*scale_+leadingWidth);
     }
     return {width,theme_.metrics.buttonHeight*scale_};
 }
@@ -1383,6 +1393,16 @@ void AureliaContext::spacer(float height) {
     const Rect bounds = layout_.allocate(height * scale_);
     ImGui::SetCursorScreenPos(bounds.min);
     ImGui::Dummy(bounds.size());
+}
+
+Rect AureliaContext::iconBounds(ImVec2 size) {
+    requirePanel();
+    if (lastItem_) lastItem_->frame = 0;
+    auto bounds = layout_.allocate(size.y, size.x);
+    bounds.max.x = (std::min)(bounds.max.x, bounds.min.x + size.x);
+    ImGui::SetCursorScreenPos(bounds.min);
+    ImGui::Dummy(bounds.size());
+    return bounds;
 }
 
 void AureliaContext::separator() {

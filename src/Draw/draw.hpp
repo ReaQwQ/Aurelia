@@ -138,8 +138,6 @@ template<auto Spec, typename Geometry, typename Paint, typename... Options>
                   detail::optionCount<Disabled, Options...> <= 1 &&
                   detail::optionCount<HitArea, Options...> <= 1,
                   "Interactive, Disabled and HitArea may each appear only once");
-    // Fail at compile time for unsupported FX, wrong shape/paint, etc., using
-    // the same compile-time checks as the original decorative DrawTo overload.
     static_assert(spec.effects == 0, "Aurelia FX backend is not implemented yet");
     constexpr bool filled = spec.shape == Shape::FilledRect || spec.shape == Shape::FilledCircle ||
                             spec.shape == Shape::FilledTriangle;

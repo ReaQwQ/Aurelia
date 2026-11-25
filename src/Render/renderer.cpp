@@ -89,8 +89,9 @@ void button(PaintContext& ctx, const ButtonPaintData& data) {
         ctx.drawList.PathArcTo(center,5*s,start,start+4.5f,12);
         ctx.drawList.PathStroke(c.mutedText,1.6f*s);
     }
-    drawText(ctx,data.label,data.options.loading ? inset(data.bounds,24*ctx.scale) : data.bounds,
-             color,FontRole::Label,fontSize(ctx,FontRole::Label),true);
+    Rect caption = data.options.loading ? inset(data.bounds,24*ctx.scale) : data.bounds;
+    caption.min.x = (std::min)(caption.min.x + data.leadingWidth, caption.max.x);
+    drawText(ctx,data.label,caption,color,FontRole::Label,fontSize(ctx,FontRole::Label),true);
 }
 
 void toggle(PaintContext& ctx, const TogglePaintData& data) {
@@ -314,7 +315,6 @@ void panel(PaintContext& ctx, const PanelPaintData& data) {
 void window(PaintContext& ctx, const WindowPaintData& data) {
     const Rect bounds = data.bounds;
     const float radius = data.appearance.rounding;
-    // Window paint stays completely independent of input and layout.
     const Rect shadow{{bounds.min.x+4.0f,bounds.min.y+7.0f},
                       {bounds.max.x+4.0f,bounds.max.y+7.0f}};
     // Use the background draw list so the window clip leaves the shadow visible.

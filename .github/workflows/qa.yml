@@ -74,3 +74,33 @@ jobs:
             ctest --test-dir build/clang -C $config --output-on-failure --no-tests=error
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+
+  svg:
+    name: ${{ matrix.os }} / ${{ matrix.config }} / SVG and package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, config: Debug }
+          - { os: ubuntu-latest, config: Release }
+          - { os: windows-latest, config: Release }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run SVG tests and consume the installed static libraries
+        shell: pwsh
+        run: |
+          $config = "${{ matrix.config }}"
+          cmake -S . -B build/svg -DAURELIA_ENABLE_SVG=ON -DAURELIA_BUILD_EXAMPLE=OFF "-DCMAKE_BUILD_TYPE=$config"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/svg --config $config --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/svg -C $config --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install build/svg --config $config --prefix "$PWD/build/svg-stage"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake -S tests/Embedding -B build/svg-consumer -DAURELIA_CONSUMER_MODE=package -DAURELIA_ENABLE_SVG=ON "-DCMAKE_PREFIX_PATH=$PWD/build/svg-stage" "-DCMAKE_BUILD_TYPE=$config"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/svg-consumer --config $config --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/svg-consumer -C $config --output-on-failure --no-tests=error

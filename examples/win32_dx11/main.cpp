@@ -15,6 +15,11 @@
 #include <Effects/D3D11/effect_backend.hpp>
 #include "demo_ui.hpp"
 #include "backdrop.hpp"
+#ifdef AURELIA_EXAMPLE_SVG
+#include "svg_gallery.hpp"
+#include "svg_texture_dx11.hpp"
+#include <optional>
+#endif
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -55,7 +60,7 @@ void cleanupDevice() {
     if (device) { device->Release(); device = nullptr; }
 }
 
-bool createDevice(HWND hwnd) {
+bool createDevice(HWND hwnd, bool warp) {
     DXGI_SWAP_CHAIN_DESC desc{};
     desc.BufferCount = 2;
     desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -67,7 +72,7 @@ bool createDevice(HWND hwnd) {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
     D3D_FEATURE_LEVEL createdLevel{};
     const HRESULT result = D3D11CreateDeviceAndSwapChain(
-        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2,
+        nullptr, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2,
         D3D11_SDK_VERSION, &desc, &swapChain, &device, &createdLevel, &deviceContext);
     if (FAILED(result)) { cleanupDevice(); return false; }
     if (!createRenderTarget()) { cleanupDevice(); return false; }
@@ -221,6 +226,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     const int capturePage = static_cast<int>((std::clamp)(number(L"--page=",0),0L,10L));
     const float uiScale = static_cast<float>((std::clamp)(number(L"--dpi=",100),80L,200L))/100.0f;
     const bool compact = has(L"--compact");
+    int windowWidth = compact ? 860 : 1150;
+    int windowHeight = compact ? 620 : 740;
+#ifdef AURELIA_EXAMPLE_SVG
+    const bool showSvg = has(L"--svg-gallery");
+    if (showSvg && captureMode && !compact) {
+        windowWidth = (std::max)(windowWidth, static_cast<int>(1120 * uiScale));
+        windowHeight = (std::max)(windowHeight, static_cast<int>(620 * uiScale));
+    }
+#endif
     const bool hover = has(L"--hover") || has(L"--pressed");
     const bool pressed = has(L"--pressed");
     const bool scrollCapture = has(L"--scroll");
@@ -234,9 +248,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     wc.lpszClassName = L"AureliaDemo";
     if (!RegisterClassExW(&wc)) return 1;
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"Aurelia Component Gallery", WS_OVERLAPPEDWINDOW,
-                              100, 100, compact ? 860 : 1150, compact ? 620 : 740, nullptr, nullptr, instance, nullptr);
+                              100, 100, windowWidth, windowHeight, nullptr, nullptr, instance, nullptr);
     if (!hwnd) { UnregisterClassW(wc.lpszClassName, instance); return 1; }
-    if (!createDevice(hwnd)) {
+    if (!createDevice(hwnd, has(L"--warp"))) {
         DestroyWindow(hwnd);
         UnregisterClassW(wc.lpszClassName, instance);
         return 1;
@@ -348,11 +362,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
 
     int smokeExitCode = 0;
     {
-        // Panels preserve the theme system while letting some backdrop show.
         aurelia::Theme demoTheme = ui.theme();
         demoTheme.colors.panel = IM_COL32(21, 25, 40, 225);
         ui.setTheme(demoTheme);
         DemoUI demo;
+#ifdef AURELIA_EXAMPLE_SVG
+        std::optional<SvgGallery> svgGallery;
+        if (showSvg) {
+            ui.setScale(uiScale);
+            ui.svg().setTextureBackend(svgTextureBackend(device));
+            svgGallery.emplace(ui);
+        }
+#endif
         const auto theme = has(L"--light") ? aurelia::ThemePreset::ModernLight :
             has(L"--minimal") ? aurelia::ThemePreset::Minimal :
             has(L"--glass") ? aurelia::ThemePreset::Glass : aurelia::ThemePreset::ModernDark;
@@ -431,7 +452,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 if (!captureMode) return;
                 auto& io = ImGui::GetIO();
                 io.DeltaTime = 1.0f/60;
-                const auto action = scrollCapture ? demo.pageCenter() : demo.actionCenter();
+                auto action = scrollCapture ? demo.pageCenter() : demo.actionCenter();
+#ifdef AURELIA_EXAMPLE_SVG
+                if (svgGallery) action = svgGallery->actionCenter();
+#endif
                 io.AddMousePosEvent((hover || scrollCapture) && action.x > 0 ? action.x : -FLT_MAX,
                                     (hover || scrollCapture) && action.y > 0 ? action.y : -FLT_MAX);
                 if (scrollCapture && captureFrame == 8) io.AddMouseWheelEvent(0,-14.0f);
@@ -458,7 +482,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 if (captureFrame == 3 && (has(L"--popup") || has(L"--modal")))
                     demo.openCaptureOverlay(has(L"--modal"));
             }, [&](aurelia::AureliaContext& frame) {
-                demo.draw(frame,blurred);
+#ifdef AURELIA_EXAMPLE_SVG
+                if (svgGallery) svgGallery->draw(frame);
+                else
+#endif
+                    demo.draw(frame,blurred);
                 if (pipelineHud) {
                     const auto info = frame.frameInfo();
                     char label[64];
@@ -474,9 +502,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                     return;
                 }
                 deviceContext->OMSetRenderTargets(1, &mainRtv, nullptr);
-                // Keep the captured scene in the render target.
                 ImGui_ImplDX11_RenderDrawData(&data);
             });
+#ifdef AURELIA_EXAMPLE_SVG
+            if (svgGallery) ui.svg().finishFrame();
+#endif
             if (smokeExitCode) break;
             if (captureMode && ++captureFrame >= captureAt) {
                 if (!saveCapture()) smokeExitCode = 10;

@@ -22,6 +22,13 @@
 #ifdef AURELIA_BENCH_D3D11
 #include <Effects/D3D11/effect_backend.hpp>
 #endif
+#ifdef AURELIA_BENCH_SVG
+#include <lunasvg.h>
+#ifdef AURELIA_BENCH_D3D11
+#include "svg_texture_dx11.hpp"
+#include <dxgi1_4.h>
+#endif
+#endif
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -96,6 +103,173 @@ void setIO() {
 
 volatile float result;
 
+#ifdef AURELIA_BENCH_SVG
+void benchmarkSvg([[maybe_unused]] bool warp) {
+    using namespace aurelia;
+    struct Upload {
+        SvgTextureBackend backend{};
+        Measurement* measured = nullptr;
+        ImTextureID next = 0;
+    } upload;
+#ifdef AURELIA_BENCH_D3D11
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    if (FAILED(D3D11CreateDevice(nullptr, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE,
+        nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, nullptr)))
+        throw std::runtime_error("Could not create the SVG benchmark device");
+    upload.backend = svgTextureBackend(device.Get());
+    std::fprintf(stderr,"svg_backend=%s\n",warp ? "d3d11_warp" : "d3d11_hardware");
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> dxgiAdapter;
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> memoryAdapter;
+    if (SUCCEEDED(device.As(&dxgiDevice)) && SUCCEEDED(dxgiDevice->GetAdapter(dxgiAdapter.GetAddressOf())))
+        (void)dxgiAdapter.As(&memoryAdapter);
+    const auto videoUsage = [&](int dpi) {
+        DXGI_QUERY_VIDEO_MEMORY_INFO local{}, nonLocal{};
+        if (memoryAdapter &&
+            SUCCEEDED(memoryAdapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) &&
+            SUCCEEDED(memoryAdapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocal)))
+            std::fprintf(stderr,"svg_dxgi_usage,dpi=%d,local_bytes=%llu,non_local_bytes=%llu\n",
+                dpi, static_cast<unsigned long long>(local.CurrentUsage),
+                static_cast<unsigned long long>(nonLocal.CurrentUsage));
+    };
+    videoUsage(0);
+#else
+    std::fputs("svg_backend=synthetic\n",stderr);
+#endif
+
+    AureliaContext ui;
+    ui.initialize();
+    ImGui::SetCurrentContext(ui.imguiContext());
+    setIO();
+    auto& cache = ui.svg();
+    const SvgTextureBackend callbacks{&upload,
+        [](void* user, SvgBitmap bitmap) noexcept {
+            auto& upload = *static_cast<Upload*>(user);
+            const auto count = allocations, bytes = allocatedBytes;
+            const auto start = Clock::now();
+            const auto id = upload.backend.upload ?
+                upload.backend.upload(upload.backend.user, bitmap) : ++upload.next;
+            if (upload.measured) upload.measured->add(start,count,bytes);
+            return id;
+        },
+        [](void* user, ImTextureID id) noexcept {
+            auto& upload = *static_cast<Upload*>(user);
+            if (upload.backend.retire) upload.backend.retire(upload.backend.user, id);
+        }};
+    cache.setTextureBackend(callbacks);
+    const std::string_view source = R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M9 3h6l1 3 3 .5 2.5 4-2 2.5.5 3.5-4 3-3-1-3 1-4-3 .5-3.5-2-2.5 2.5-4L8 6z"/></svg>)";
+    const auto document = lunasvg::Document::loadFromData(source.data(), source.size());
+    const auto startFrame = [&] { ImGui::NewFrame(); ui.beginFrame(); };
+    const auto endFrame = [&] { ui.endFrame(); ImGui::Render(); cache.finishFrame(); };
+
+    constexpr int coldSamples = 81;
+    constexpr int warmSamples = 121;
+    Measurement parse;
+    parse.samples.reserve(coldSamples);
+    for (int sample = -10; sample < coldSamples; ++sample) {
+        const auto count = allocations, bytes = allocatedBytes;
+        const auto start = Clock::now();
+        const auto handle = cache.load(source, {.mode = SvgMode::Monochrome});
+        if (sample >= 0) parse.add(start,count,bytes);
+        if (!cache.unload(handle)) throw std::runtime_error("SVG parse workload failed");
+    }
+    parse.print("svg_parse",1,10);
+    std::array<SvgHandle, 10> icons;
+    for (int i = 0; i < static_cast<int>(icons.size()); ++i) {
+        const auto icon = std::string(R"(<svg viewBox="0 0 24 24"><circle cx="12" cy="12" fill="#29b4ef" r=")") +
+            std::to_string(3+i) + R"("/><path d="m4 12 5 5 11-11" stroke="white" fill="none" stroke-width="1.8"/></svg>)";
+        icons[i] = cache.load(icon, {.mode = SvgMode::Monochrome});
+    }
+    const auto repeated = cache.load(source, {.mode = SvgMode::Monochrome});
+    for (int dpi : {100,125,150,175,200}) {
+        const float density = dpi / 100.0f;
+        ImGui::GetIO().DisplayFramebufferScale = {density,density};
+        for (int size : {12,16,20,24,32,48,64,128,256}) {
+            const auto suffix = "_" + std::to_string(size) + "px_" + std::to_string(dpi) + "dpi";
+            const int pixels = (size*dpi + 99) / 100;
+            const int bucket = pixels <= 64 ? pixels : ((pixels + 15) / 16) * 16;
+            measure(("svg_raster" + suffix).c_str(),coldSamples,[&](int) {
+                const auto bitmap = document->renderToBitmap(bucket,bucket);
+                result = static_cast<float>(bitmap.width());
+            },1,10);
+            Measurement cold, texture;
+            cold.samples.reserve(coldSamples);
+            texture.samples.reserve(coldSamples);
+            for (int sample = -10; sample < coldSamples; ++sample) {
+                const auto temp = cache.load(source, {.mode = SvgMode::Monochrome});
+                startFrame();
+                const auto view = ui.foreground();
+                const auto count = allocations, bytes = allocatedBytes;
+                const auto start = Clock::now();
+                upload.measured = sample >= 0 ? &texture : nullptr;
+                view.svg(temp, {{10,10},{10.0f+size,10.0f+size}});
+                if (sample >= 0) cold.add(start,count,bytes);
+                upload.measured = nullptr;
+                endFrame();
+                if (!cache.unload(temp)) throw std::runtime_error("SVG cold workload failed");
+            }
+            if (texture.samples.size() != cold.samples.size())
+                throw std::runtime_error("SVG cold workload missed its upload");
+            cold.print(("svg_cold_draw" + suffix).c_str(),1,10);
+            texture.print(("svg_upload" + suffix).c_str(),1,10);
+            for (int count : {1,100,1000,5000}) for (bool mixed : {false,true}) {
+                const auto name = std::string(mixed ? "svg_mixed" : "svg_repeat") +
+                    suffix + "_" + std::to_string(count);
+                Measurement warm;
+                warm.samples.reserve(warmSamples);
+                SvgCacheStats baseline{};
+                int vertices = 0, indices = 0, commands = 0;
+                for (int sample = -10; sample < warmSamples; ++sample) {
+                    if (sample == 0) baseline = cache.stats();
+                    startFrame();
+                    const auto view = ui.foreground();
+                    const auto countBefore = allocations, bytesBefore = allocatedBytes;
+                    const auto start = Clock::now();
+                    for (int i = 0; i < count; ++i) {
+                        const float x = 10.0f + (i % 47) * 12, y = 10.0f + (i / 47 % 32) * 12;
+                        view.svg(mixed ? icons[i % icons.size()] : repeated, {{x,y},{x+size,y+size}});
+                    }
+                    if (sample >= 0) warm.add(start,countBefore,bytesBefore);
+                    endFrame();
+                    if (sample == warmSamples - 1) {
+                        const auto* data = ImGui::GetDrawData();
+                        vertices = data->TotalVtxCount;
+                        indices = data->TotalIdxCount;
+                        for (const auto* list : data->CmdLists)
+                            for (const auto& cmd : list->CmdBuffer)
+                                commands += cmd.ElemCount != 0;
+                    }
+                }
+                const auto stats = cache.stats();
+                if (vertices != count*4 || indices != count*6 || stats.misses != baseline.misses ||
+                    stats.hits - baseline.hits != std::uint64_t(count)*warmSamples)
+                    throw std::runtime_error("SVG warm workload had unexpected draw data or misses");
+                warm.print(name.c_str(),count,10);
+                std::fprintf(stderr,"%s,hits=%llu,misses=%llu,draw_commands=%d,vertices=%d,indices=%d,textures=%zu,texture_payload_bytes=%zu\n",
+                    name.c_str(),static_cast<unsigned long long>(stats.hits-baseline.hits),
+                    static_cast<unsigned long long>(stats.misses-baseline.misses),commands,vertices,indices,
+                    stats.textures,stats.textureBytes);
+            }
+        }
+#ifdef AURELIA_BENCH_D3D11
+        videoUsage(dpi);
+#endif
+    }
+    ImGui::GetIO().DisplayFramebufferScale = {1,1};
+    cache.setTextureBackend(callbacks, {.textures = 8});
+    const auto before = cache.stats();
+    for (int size = 128; size <= 384; ++size) {
+        startFrame();
+        ui.foreground().svg(repeated, {{10,10},{10.0f+size,10.0f+size}});
+        endFrame();
+    }
+    const auto after = cache.stats();
+    std::fprintf(stderr,"svg_resize,frames=257,rasterizations=%llu,evictions=%llu,textures=%zu,texture_payload_bytes=%zu\n",
+        static_cast<unsigned long long>(after.rasterizations-before.rasterizations),
+        static_cast<unsigned long long>(after.evictions-before.evictions),after.textures,after.textureBytes);
+}
+#endif
+
 aurelia::layout::LayoutNode deepTree() {
     aurelia::layout::LayoutNode root{};
     root.id = 1;
@@ -154,8 +328,7 @@ void benchmarkPipeline() {
     ui.endFrame();
     ImGui::Render();
 
-    // Diagnostic control to isolate painting plus generated draw-data work.
-    // Both paths still submit every widget and run its input and animation.
+    // Keep input and animation identical to isolate paint and DrawData costs.
     auto& io = ImGui::GetIO();
     io.DisplaySize = {900,45000};
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
@@ -408,6 +581,14 @@ int main(int argc, char** argv) {
     std::fputs("allocation_counters=disabled\n",stderr);
 #endif
     std::puts("scenario,mean_us,median_us,p95_us,p99_us,allocations,bytes,samples,batch,warmup,stddev_us,timed_seconds,p90_us,min_us,max_us");
+#ifdef AURELIA_BENCH_SVG
+    if (argc == 2 && (std::string_view(argv[1]) == "--svg" || std::string_view(argv[1]) == "--svg-warp")) {
+        ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
+        benchmarkSvg(std::string_view(argv[1]) == "--svg-warp");
+        printWorkingSet();
+        return 0;
+    }
+#endif
 #ifdef AURELIA_BENCH_PIPELINE
     if (argc == 2 && std::string_view(argv[1]) == "--pipeline") {
         ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);

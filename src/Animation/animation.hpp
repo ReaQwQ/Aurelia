@@ -41,7 +41,6 @@ void springStep(float& value, float& velocity, float target, float stiffness, fl
 
 // Per-context, per-(ID, property) state. Four float lanes cover float/ImVec2/ImVec4;
 // the value's lane count and animation method are checked and reset on changes.
-// No unsafe void*, dynamic casts, per-widget statics or call-order ID counters.
 class AnimationStore {
 public:
     void beginFrame(float deltaSeconds);

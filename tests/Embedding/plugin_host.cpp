@@ -14,6 +14,7 @@ int wmain(int argc, wchar_t** argv) {
         const auto initialize = reinterpret_cast<int(*)(ImGuiContext*)>(GetProcAddress(plugin, "initializePlugin"));
         const auto draw = reinterpret_cast<int(*)()>(GetProcAddress(plugin, "drawPlugin"));
         const auto shutdown = reinterpret_cast<void(*)()>(GetProcAddress(plugin, "shutdownPlugin"));
+        const auto finish = reinterpret_cast<int(*)()>(GetProcAddress(plugin, "finishPluginFrame"));
         assert(initialize && draw && shutdown);
 #ifdef AURELIA_TEST_SHARED_IMGUI
         auto* host = ImGui::CreateContext();
@@ -28,11 +29,18 @@ int wmain(int argc, wchar_t** argv) {
         assert(initialize(host));
         assert(!initialize(host));
         assert(draw());
+        if (finish) {
+#ifdef AURELIA_TEST_SHARED_IMGUI
+            ImGui::Render();
+            assert(ImGui::GetDrawData());
+#endif
+            assert(finish());
+        }
         shutdown();
         shutdown();
 #ifdef AURELIA_TEST_SHARED_IMGUI
         assert(ImGui::GetCurrentContext() == host);
-        ImGui::Render();
+        if (!finish) ImGui::Render();
         assert(ImGui::GetDrawData());
         ImGui::DestroyContext(host);
 #endif

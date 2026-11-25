@@ -7,7 +7,7 @@ enum class Shape : std::uint32_t {
     None, Rect, FilledRect, Circle, FilledCircle, Triangle, FilledTriangle, Text
 };
 enum class ShapeModifier : std::uint32_t { Round = 1u << 0 };
-// Reserved for the GPU-effects milestone. Requesting an effect now fails at compile time.
+// Draw rejects effect modifiers at compile time.
 enum class FX : std::uint32_t { Blur = 1u << 0, Glow = 1u << 1, Shadow = 1u << 2 };
 
 struct DrawSpec {

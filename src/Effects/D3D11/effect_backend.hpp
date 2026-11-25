@@ -26,19 +26,16 @@ enum class Axis { Horizontal, Vertical };
 // CPU-to-HLSL contract. The caller uses this buffer with PSSetConstantBuffers(0).
 [[nodiscard]] BlurConstants makeConstants(Extent textureSize, Axis axis, float sigma);
 
-// Compilation does not require a GPU. Errors return as text instead of being
-// discarded, so Shader QA can distinguish missing files from syntax errors.
+// Compilation runs without a GPU. Error text distinguishes missing files from syntax errors.
 [[nodiscard]] bool compileBlurShaders(const std::filesystem::path& source,
                                       std::string& errors);
 // Resolve next to EXE; CMake copies the shader to each target's output directory.
 [[nodiscard]] std::filesystem::path executableShaderPath();
 
-// Optional single-viewport GPU blur executor. Serialize calls on the render
-// thread, including release/resize. Retains a COM reference to the device;
-// borrows the immediate context and input views only for the call. Output
-// pointers are borrowed until a successful resize, device change, or release. Render the backdrop scene first,
-// capture it BEFORE drawing the window, then composite output() using the
-// ImGui window's correctly mapped UVs. Not a general interleaved UI blur queue.
+// Serialize calls on the render thread. The executor retains the device and
+// borrows the immediate context and input views for each call. Output views
+// remain valid until a successful resize, device change, or release. Capture
+// the rendered scene before drawing UI, then composite with the window's UVs.
 class BlurResources {
 public:
     BlurResources() = default;

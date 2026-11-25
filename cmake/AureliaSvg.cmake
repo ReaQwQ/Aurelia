@@ -1,0 +1,91 @@
+enable_language(C)
+include(FetchContent)
+
+function(aurelia_fetch_lunasvg)
+    foreach(dependency IN ITEMS lunasvg plutovg)
+        if(TARGET ${dependency} OR TARGET ${dependency}::${dependency})
+            message(FATAL_ERROR "Aurelia SVG requires its bundled ${dependency}. An incompatible target already exists.")
+        endif()
+    endforeach()
+    set(BUILD_SHARED_LIBS OFF)
+    set(USE_SYSTEM_PLUTOVG OFF)
+    set(plutovg_FOUND OFF)
+    set(LUNASVG_BUILD_EXAMPLES OFF)
+    set(PLUTOVG_BUILD_EXAMPLES OFF)
+    set(LUNASVG_DISABLE_LOAD_SYSTEM_FONTS ON)
+    set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(CMAKE_DEBUG_POSTFIX d)
+    FetchContent_Declare(aurelia_lunasvg
+        GIT_REPOSITORY https://github.com/sammycage/lunasvg.git
+        GIT_TAG 83c58df8103dc7dca423dfd824992af94d49bed6)
+    # Preserve the parent cache entry across LunaSVG's forced assignment.
+    get_property(plutovg_examples_cached CACHE PLUTOVG_BUILD_EXAMPLES PROPERTY TYPE SET)
+    if(plutovg_examples_cached)
+        foreach(field IN ITEMS VALUE TYPE HELPSTRING)
+            get_property(plutovg_examples_${field} CACHE PLUTOVG_BUILD_EXAMPLES PROPERTY ${field})
+        endforeach()
+    endif()
+    FetchContent_MakeAvailable(aurelia_lunasvg)
+    if(plutovg_examples_cached)
+        foreach(field IN ITEMS VALUE TYPE HELPSTRING)
+            set_property(CACHE PLUTOVG_BUILD_EXAMPLES PROPERTY ${field} "${plutovg_examples_${field}}")
+        endforeach()
+    else()
+        unset(PLUTOVG_BUILD_EXAMPLES CACHE)
+    endif()
+    foreach(dependency IN ITEMS lunasvg plutovg)
+        set_property(TARGET ${dependency} PROPERTY AURELIA_SVG_BUNDLE "lunasvg-3.5.0-plutovg-1.3.1")
+        set_property(TARGET ${dependency} APPEND PROPERTY EXPORT_PROPERTIES AURELIA_SVG_BUNDLE)
+    endforeach()
+
+    # LunaSVG eagerly loads image hrefs while parsing. Disable image decoding
+    # in a build-directory copy, leaving the fetched source untouched.
+    set(source_dir "${aurelia_lunasvg_SOURCE_DIR}/source")
+    file(READ "${source_dir}/svgelement.cpp" source)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source_dir}/svgelement.cpp")
+    string(FIND "${source}" "static Bitmap loadImageResource(const std::string& href)" begin)
+    string(FIND "${source}" "void SVGImageElement::parseAttribute" end)
+    if(begin LESS 0 OR end LESS_EQUAL begin)
+        message(FATAL_ERROR "Could not disable LunaSVG image resource loading")
+    endif()
+    string(SUBSTRING "${source}" 0 ${begin} before)
+    string(SUBSTRING "${source}" ${end} -1 after)
+    set(generated "${CMAKE_CURRENT_BINARY_DIR}/aurelia_lunasvg_svgelement.cpp")
+    file(CONFIGURE OUTPUT "${generated}" CONTENT
+        "${before}static Bitmap loadImageResource(const std::string&) { return Bitmap(); }\n\n${after}" @ONLY)
+    # Reject documents that end while a recognized element is still open.
+    file(READ "${source_dir}/svgparser.cpp" parser)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source_dir}/svgparser.cpp")
+    set(parse_end "if(m_rootElement == nullptr || ignoring > 0 || !input.empty())")
+    string(FIND "${parser}" "${parse_end}" found)
+    if(found LESS 0)
+        message(FATAL_ERROR "Could not apply LunaSVG end-of-document validation")
+    endif()
+    string(REPLACE "${parse_end}"
+        "if(m_rootElement == nullptr || currentElement != nullptr || ignoring > 0 || !input.empty())"
+        parser "${parser}")
+    set(generated_parser "${CMAKE_CURRENT_BINARY_DIR}/aurelia_lunasvg_svgparser.cpp")
+    file(CONFIGURE OUTPUT "${generated_parser}" CONTENT "${parser}" @ONLY)
+
+    get_target_property(sources lunasvg SOURCES)
+    list(REMOVE_ITEM sources source/svgelement.cpp source/svgparser.cpp)
+    list(APPEND sources "${generated}" "${generated_parser}")
+    set_property(TARGET lunasvg PROPERTY SOURCES "${sources}")
+
+    install(FILES "${aurelia_lunasvg_SOURCE_DIR}/LICENSE"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/Aurelia" RENAME LunaSVG-LICENSE)
+    install(FILES "${aurelia_lunasvg_SOURCE_DIR}/plutovg/LICENSE"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/Aurelia" RENAME PlutoVG-LICENSE)
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/licenses/FreeType-FTL.TXT"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/Aurelia")
+endfunction()
+
+aurelia_fetch_lunasvg()
+add_library(aurelia_svg STATIC src/Svg/svg.cpp)
+add_library(aurelia::svg ALIAS aurelia_svg)
+set_target_properties(aurelia_svg PROPERTIES EXPORT_NAME svg)
+target_compile_features(aurelia_svg PUBLIC cxx_std_20)
+aurelia_public_headers(aurelia_svg)
+target_link_libraries(aurelia_svg PUBLIC aurelia PRIVATE lunasvg::lunasvg)
+list(APPEND AURELIA_INSTALL_TARGETS aurelia_svg)

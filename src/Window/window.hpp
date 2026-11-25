@@ -44,7 +44,6 @@ struct WindowOptions {
 };
 
 // Normalized UVs align a window's sub-rectangle to the FULL scene texture.
-// Shared CPU helper, independent of any graphics backend.
 struct WindowUV { ImVec2 min{}, max{}; };
 [[nodiscard]] WindowUV windowUV(Rect window, Rect textureViewport);
 

@@ -40,8 +40,8 @@ std::span<const char* const> pagesFor(int category) {
 }
 }
 DemoModel::DemoModel() {
-    pages_[2] = 1; // Match visual-reference initial selection: Dust II.
-    values_[2][1][4] = true; // Initial Sky state only; the user can turn it off.
+    pages_[2] = 1;
+    values_[2][1][4] = true;
 }
 std::span<const char* const> DemoModel::categories() const noexcept { return ::categories; }
 std::span<const char* const> DemoModel::pages() const noexcept { return pagesFor(category_); }

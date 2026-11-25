@@ -3,7 +3,6 @@
 
 namespace aurelia {
 
-// Wraps ImGui's deterministic per-scope ID.
 struct WidgetID {
     ImGuiID value = 0;
     [[nodiscard]] explicit constexpr operator bool() const noexcept { return value != 0; }
@@ -46,7 +45,6 @@ struct Widget {
     }
 };
 
-// Options are resolved before ImGui item registration.
 struct Interactive { bool enabled = true; };
 struct Disabled { bool enabled = true; };
 struct HitArea { Rect bounds; };

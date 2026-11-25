@@ -58,7 +58,6 @@ private:
     ImGuiKey shortcut_ = ImGuiKey_None;
     float transitionAge_ = 1.0f;
 
-    // Application-owned preferences.
     float uiScale_ = 1.0f;
     float rounding_ = 10.0f;
     float padding_ = 13.0f;

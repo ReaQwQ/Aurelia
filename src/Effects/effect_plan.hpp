@@ -5,8 +5,7 @@
 
 namespace aurelia::effects {
 
-// Pixels in a render target, not logical UI/DPI units. The viewport is captured
-// as a whole in the first implementation; area only limits final compositing.
+// Use render-target pixels. Capture uses the full viewport; area limits compositing.
 struct Extent { std::uint32_t width = 0, height = 0; };
 struct Area { std::int32_t x = 0, y = 0, width = 0, height = 0; };
 enum class BlurSource { Backdrop, Texture };
