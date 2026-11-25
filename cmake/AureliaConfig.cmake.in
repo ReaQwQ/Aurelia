@@ -1,0 +1,28 @@
+@PACKAGE_INIT@
+
+set(_aurelia_external_imgui "@AURELIA_PACKAGE_EXTERNAL_IMGUI@")
+if(_aurelia_external_imgui AND NOT TARGET aurelia::aurelia)
+    if(AURELIA_IMGUI_TARGET)
+        set(_aurelia_external_imgui "${AURELIA_IMGUI_TARGET}")
+    endif()
+    if(NOT TARGET "${_aurelia_external_imgui}")
+        set(Aurelia_FOUND FALSE)
+        set(Aurelia_NOT_FOUND_MESSAGE
+            "Define the Dear ImGui target '${_aurelia_external_imgui}' before finding Aurelia, or set AURELIA_IMGUI_TARGET.")
+        unset(_aurelia_external_imgui)
+        return()
+    endif()
+    add_library(aurelia::host_imgui INTERFACE IMPORTED)
+    target_link_libraries(aurelia::host_imgui INTERFACE "${_aurelia_external_imgui}")
+endif()
+unset(_aurelia_external_imgui)
+
+include("${CMAKE_CURRENT_LIST_DIR}/AureliaTargets.cmake")
+if(NOT TARGET Aurelia::Aurelia)
+    add_library(Aurelia::Aurelia ALIAS aurelia::aurelia)
+    add_library(Aurelia::EffectsPlan ALIAS aurelia::effects_plan)
+    if(TARGET aurelia::effects_d3d11)
+        add_library(Aurelia::EffectsD3D11 ALIAS aurelia::effects_d3d11)
+    endif()
+endif()
+check_required_components(Aurelia)

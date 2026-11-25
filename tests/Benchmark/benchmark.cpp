@@ -1,0 +1,523 @@
+#include <aurelia.hpp>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <psapi.h>
+#include <malloc.h>
+#endif
+#ifdef AURELIA_BENCH_D3D11
+#include <Effects/D3D11/effect_backend.hpp>
+#endif
+
+namespace {
+using Clock = std::chrono::steady_clock;
+std::size_t allocations, allocatedBytes;
+std::FILE* rawSamples;
+void record([[maybe_unused]] std::size_t size) {
+#ifdef AURELIA_BENCH_ALLOCATIONS
+    ++allocations;
+    allocatedBytes += size;
+#endif
+}
+
+struct Measurement {
+    std::vector<double> samples;
+    std::size_t count = 0, bytes = 0;
+
+    void add(Clock::time_point start, std::size_t alloc, std::size_t memory) {
+        samples.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+        count += allocations - alloc;
+        bytes += allocatedBytes - memory;
+    }
+    void print(const char* name, int batch = 1, int warmup = 60) {
+        if (rawSamples) for (std::size_t i=0; i<samples.size(); ++i)
+            std::fprintf(rawSamples,"%s,%zu,%.6f,%d\n",name,i,samples[i]/batch,batch);
+        std::sort(samples.begin(), samples.end());
+        const auto n = samples.size();
+        const double total = std::accumulate(samples.begin(),samples.end(),0.0);
+        const double mean = total/n;
+        double squared = 0;
+        for (const double sample : samples) squared += (sample-mean)*(sample-mean);
+        const auto percentile = [&](double q) { return samples[static_cast<std::size_t>((n-1)*q)]/batch; };
+        std::printf("%s,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%zu,%d,%d,%.3f,%.6f,%.3f,%.3f,%.3f\n",
+            name,mean/batch,percentile(.5),percentile(.95),percentile(.99),
+            double(count)/n/batch,double(bytes)/n/batch,n,batch,warmup,std::sqrt(squared/n)/batch,total/1e6,
+            percentile(.9),samples.front()/batch,samples.back()/batch);
+    }
+};
+
+template<class Work>
+void measure(const char* name, int frames, Work work, int batch = 1, int warmup = 60) {
+    Measurement m;
+    m.samples.reserve(frames);
+    for (int frame=-warmup; frame<frames; ++frame) {
+        const auto count = allocations, bytes = allocatedBytes;
+        const auto start = Clock::now();
+        for (int i=0; i<batch; ++i) work(frame);
+        if (frame >= 0) m.add(start,count,bytes);
+    }
+    m.print(name,batch,warmup);
+}
+
+void* imguiAlloc(std::size_t size, void*) { record(size); return std::malloc(size); }
+void imguiFree(void* p, void*) { std::free(p); }
+
+void printWorkingSet() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS memory{};
+    memory.cb = sizeof(memory);
+    if (GetProcessMemoryInfo(GetCurrentProcess(),&memory,sizeof(memory)))
+        std::fprintf(stderr,"working_set_bytes=%zu peak_working_set_bytes=%zu\n",
+                     std::size_t(memory.WorkingSetSize),std::size_t(memory.PeakWorkingSetSize));
+#endif
+}
+
+void setIO() {
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {1280,720};
+    io.DeltaTime = 1.0f/60;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+}
+
+volatile float result;
+
+aurelia::layout::LayoutNode deepTree() {
+    aurelia::layout::LayoutNode root{};
+    root.id = 1;
+    root.kind = aurelia::layout::NodeKind::Column;
+    auto* node = &root;
+    for (std::uint64_t i=2; i<=60; ++i) {
+        node->children.resize(1);
+        node = &node->children.front();
+        node->id = i;
+        node->kind = aurelia::layout::NodeKind::Column;
+    }
+    return root;
+}
+
+void benchmarkLayout() {
+    const auto root = deepTree();
+    const auto layout = [&](int) {
+        result = static_cast<float>(aurelia::layout::layoutTree(root,{{0,0},{1280,720}}).nodes.size());
+    };
+    measure("clock_empty_sample",2400,[](int) {});
+    measure("layout_depth_60",2400,layout);
+    // Batch statistics describe per-call averages within batches.
+    measure("layout_depth_60_batch16",300,layout,16);
+}
+
+#ifdef AURELIA_BENCH_PIPELINE
+void benchmarkPipeline() {
+    const auto root = deepTree();
+    aurelia::layout::LayoutWorkspace workspace;
+    aurelia::layout::TreeResult geometry;
+    measure("layout_depth_60_reused",2400,[&](int) {
+        aurelia::layout::layoutTree(root,{{0,0},{1280,720}},workspace,geometry);
+        result = static_cast<float>(geometry.nodes.size());
+    });
+    measure("layout_depth_60_construct",2400,[](int) { result = static_cast<float>(deepTree().id); });
+
+    aurelia::AureliaContext ui;
+    ui.initialize();
+    ImGui::SetCurrentContext(ui.imguiContext());
+    setIO();
+    const auto draw = [](aurelia::AureliaContext& frame) {
+        frame.foreground().line({5,5},{200,200},IM_COL32_WHITE);
+    };
+    const auto submit = [](ImDrawData& data) { result = static_cast<float>(data.TotalVtxCount); };
+    measure("frame_manual_hud",2400,[&](int) {
+        ImGui::NewFrame();
+        ui.frame([&] { draw(ui); });
+        ImGui::Render();
+        submit(*ImGui::GetDrawData());
+    });
+    measure("frame_managed_hud",2400,[&](int) { ui.renderFrame([] {},draw,submit); });
+    ImGui::NewFrame();
+    ui.beginFrame();
+    measure("frame_info",2400,[&](int) { result = ui.frameInfo().deltaTime; },32);
+    measure("draw_view",2400,[&](int) { result = static_cast<float>(ui.foreground().native().VtxBuffer.Size); },32);
+    ui.endFrame();
+    ImGui::Render();
+
+    // Diagnostic control to isolate painting plus generated draw-data work.
+    // Both paths still submit every widget and run its input and animation.
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {900,45000};
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+    std::vector<std::string> labels;
+    for (int i=0; i<1000; ++i) labels.push_back("Widget " + std::to_string(i));
+    const aurelia::WindowOptions options{.bounds={{20,20},{880,44960}},.draggable=false};
+    const auto widgets = [&](aurelia::AureliaContext& frame) {
+        frame.window("Paint isolation",options,[&] {
+            frame.panel("Buttons",[&] {
+                for (const auto& label : labels) (void)frame.button(label.c_str());
+            });
+        });
+    };
+    measure("paint_stock_1000",480,[&](int) { ui.renderFrame([] {},widgets,submit); });
+    aurelia::RendererRegistry withoutPaint{};
+    withoutPaint.button = [](auto&,const auto&) {};
+    ui.overrideRenderers(withoutPaint);
+    measure("paint_control_no_button_geometry_1000",480,[&](int) { ui.renderFrame([] {},widgets,submit); });
+}
+#endif
+}
+
+void* operator new(std::size_t size) {
+    record(size);
+    if (void* p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc{};
+}
+void* operator new[](std::size_t size) { return ::operator new(size); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+
+void* operator new(std::size_t size, std::align_val_t alignment) {
+    record(size);
+    const auto align = static_cast<std::size_t>(alignment);
+#ifdef _WIN32
+    if (void* p = _aligned_malloc(size ? size : 1,align)) return p;
+#else
+    const auto remainder = size % align;
+    if (size == 0) size = align;
+    if (remainder != 0 && size <= static_cast<std::size_t>(-1) - (align-remainder))
+        size += align-remainder;
+    if (size % align == 0)
+        if (void* p = std::aligned_alloc(align,size)) return p;
+#endif
+    throw std::bad_alloc{};
+}
+void operator delete(void* p, std::align_val_t) noexcept {
+#ifdef _WIN32
+    _aligned_free(p);
+#else
+    std::free(p);
+#endif
+}
+void operator delete(void* p, std::size_t, std::align_val_t alignment) noexcept {
+    ::operator delete(p,alignment);
+}
+
+#ifdef AURELIA_BENCH_D3D11
+namespace {
+void check(HRESULT hr) {
+    if (FAILED(hr)) throw std::runtime_error("D3D11 hardware benchmark failed");
+}
+template<class T>
+T readQuery(ID3D11DeviceContext* context, ID3D11Query* query) {
+    T result{};
+    const auto deadline = Clock::now() + std::chrono::seconds(10);
+    for (;;) {
+        const auto status = context->GetData(query,&result,sizeof(result),D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        check(status);
+        if (status == S_OK) return result;
+        if (Clock::now() >= deadline) throw std::runtime_error("D3D11 query timeout");
+        std::this_thread::yield();
+    }
+}
+void benchmarkGpu(const char* shader) {
+    using namespace aurelia::effects::d3d11;
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,
+                           D3D11_SDK_VERSION,device.GetAddressOf(),nullptr,context.GetAddressOf()));
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=1920; desc.Height=1080;
+    desc.ArraySize=desc.MipLevels=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> scene;
+    ComPtr<ID3D11RenderTargetView> target;
+    check(device->CreateTexture2D(&desc,nullptr,scene.GetAddressOf()));
+    check(device->CreateRenderTargetView(scene.Get(),nullptr,target.GetAddressOf()));
+    const auto query = [&](D3D11_QUERY type) {
+        D3D11_QUERY_DESC desc{type,0};
+        ComPtr<ID3D11Query> result;
+        check(device->CreateQuery(&desc,result.GetAddressOf()));
+        return result;
+    };
+    constexpr int frames=480;
+    for (const bool enabled : {false,true}) {
+        BlurResources blur;
+        std::string error;
+        if (enabled && !blur.initialize(device.Get(),shader,error))
+            throw std::runtime_error(error);
+        struct Timing { ComPtr<ID3D11Query> begin, end; };
+        std::vector<Timing> timings;
+        for (int i=0; i<frames; ++i)
+            timings.push_back({query(D3D11_QUERY_TIMESTAMP),query(D3D11_QUERY_TIMESTAMP)});
+        const auto disjoint=query(D3D11_QUERY_TIMESTAMP_DISJOINT);
+        const auto draw = [&] {
+            const float color[]{.15f,.3f,.7f,1.f};
+            context->ClearRenderTargetView(target.Get(),color);
+            if (enabled && !blur.captureAndBlur(context.Get(),scene.Get(),{1920,1080},3.f,2,error))
+                throw std::runtime_error(error);
+        };
+        for (int i=0; i<60; ++i) draw();
+        Measurement cpu, gpu;
+        cpu.samples.reserve(frames);
+        gpu.samples.reserve(frames);
+        context->Begin(disjoint.Get());
+        for (auto& timing : timings) {
+            context->End(timing.begin.Get());
+            const auto count=allocations, bytes=allocatedBytes;
+            const auto start=Clock::now();
+            draw();
+            cpu.add(start,count,bytes);
+            context->End(timing.end.Get());
+        }
+        context->End(disjoint.Get());
+        context->Flush();
+        const auto retrievalStart=Clock::now();
+        const auto frequency=readQuery<D3D11_QUERY_DATA_TIMESTAMP_DISJOINT>(context.Get(),disjoint.Get());
+        if (frequency.Disjoint || !frequency.Frequency)
+            throw std::runtime_error("D3D11 timestamps were disjoint");
+        for (auto& timing : timings) {
+            const auto begin=readQuery<UINT64>(context.Get(),timing.begin.Get());
+            const auto end=readQuery<UINT64>(context.Get(),timing.end.Get());
+            if (end < begin) throw std::runtime_error("D3D11 timestamps were reversed");
+            gpu.samples.push_back(double(end-begin)*1e6/frequency.Frequency);
+        }
+        std::fprintf(stderr,"gpu_query_retrieve_batch_us_%s=%.3f\n",enabled?"blur":"clear",
+            std::chrono::duration<double,std::micro>(Clock::now()-retrievalStart).count());
+        cpu.print(enabled ? "d3d11_blur_cpu" : "d3d11_no_blur_cpu");
+        gpu.print(enabled ? "d3d11_blur_gpu" : "d3d11_no_blur_gpu");
+    }
+}
+}
+#endif
+
+#ifdef AURELIA_BENCH_NEXT
+namespace {
+void benchmarkNext() {
+    using namespace aurelia;
+    std::fprintf(stderr,"response_bytes=%zu\n",sizeof(Response));
+    for (int mode=0;mode<3;++mode) {
+        Context ui;
+        ui.initialize();
+        ImGui::SetCurrentContext(ui.imguiContext());
+        setIO();
+        std::vector<std::string> labels;
+        for (int i=0;i<100;++i) labels.push_back("Button "+std::to_string(i));
+        const WindowOptions options{.bounds={{25,25},{1200,685}},.draggable=false};
+        const auto body = [&] {
+            float sum = 0;
+            for (const auto& label : labels) sum += ui.button(label.c_str()).visible ? 1.0f : 0.0f;
+            result = sum;
+        };
+        measure(std::array{"next_begin_end","next_raii","next_callback"}[mode],600,[&](int) {
+            ImGui::NewFrame();
+            if (mode == 0) {
+                ui.beginFrame();
+                if (ui.beginWindow("Workloads",options)) {
+                    if (ui.beginPanel("Host")) body();
+                    ui.endPanel();
+                }
+                ui.endWindow();
+                ui.endFrame();
+            } else if (mode == 1) {
+                auto frame=ui.frame();
+                if (auto window=ui.window("Workloads",options); window)
+                    if (auto panel=ui.panel("Host"); panel) body();
+            } else {
+                ui.frame([&] { ui.window("Workloads",options,[&] { ui.panel("Host",body); }); });
+            }
+            ImGui::Render();
+        });
+    }
+
+    Context ui;
+    ui.initialize();
+    ImGui::SetCurrentContext(ui.imguiContext());
+    setIO();
+    const WindowOptions options{.bounds={{25,25},{1200,685}},.draggable=false};
+    const auto frame = [&](auto body) {
+        ImGui::NewFrame();
+        ui.frame([&] { ui.window("Workloads",options,[&] { ui.panel("Host",body); }); });
+        ImGui::Render();
+    };
+    static constexpr SelectItem<int> choices[]{{1,"One"},{2,"Two"},{3,"Three"}};
+    int selected=2;
+    for (const bool span : {false,true}) {
+        measure(span?"next_select_span_200":"next_select_list_200",600,[&](int) {
+            frame([&] {
+                for (std::uint64_t i=0;i<200;++i) ui.id(i,[&] {
+                    if (span) ui.select("Quality",selected,choices);
+                    else ui.select("Quality",selected,{{1,"One"},{2,"Two"},{3,"Three"}});
+                });
+            });
+        });
+    }
+    for (const bool constrained : {false,true}) {
+        measure(constrained?"next_slot_rows_100":"next_flow_rows_100",600,[&](int) {
+            frame([&] {
+                for (std::uint64_t i=0;i<100;++i) ui.id(i,[&] {
+                    if (constrained)
+                        ui.row({.gap=6,.height=32},{Size::fill(),Size::fixed(120)},[&] {
+                            ui.cell(1,[&] { ui.button("Right"); });
+                            ui.cell(0,[&] { ui.button("Left"); });
+                        });
+                    else
+                        ui.row({.gap=6},[&] { ui.button("Right"); ui.button("Left"); });
+                });
+            });
+        });
+    }
+    measure("next_metrics_1000",600,[&](int) {
+        frame([&] {
+            float sum = 0.0f;
+            for (int i=0;i<1000;++i) {
+                sum += ui.measureText("Preference description",{.wrapWidth=125}).y;
+                sum += ui.measureButton("Apply").y;
+            }
+            result = sum;
+        });
+    });
+}
+}
+#endif
+
+int main(int argc, char** argv) {
+    struct RawFile {
+        ~RawFile() { if (rawSamples) std::fclose(rawSamples); }
+    } rawFile;
+    if (const char* path = std::getenv("AURELIA_BENCH_RAW")) {
+        rawSamples = std::fopen(path,"w");
+        if (!rawSamples) return 1;
+        std::fputs("scenario,index,us_per_call,batch\n",rawSamples);
+    }
+#ifndef AURELIA_BENCH_ALLOCATIONS
+    std::fputs("allocation_counters=disabled\n",stderr);
+#endif
+    std::puts("scenario,mean_us,median_us,p95_us,p99_us,allocations,bytes,samples,batch,warmup,stddev_us,timed_seconds,p90_us,min_us,max_us");
+#ifdef AURELIA_BENCH_PIPELINE
+    if (argc == 2 && std::string_view(argv[1]) == "--pipeline") {
+        ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
+        benchmarkPipeline();
+        printWorkingSet();
+        return 0;
+    }
+#endif
+    if (argc == 2 && std::string_view(argv[1]) == "--layout") {
+        benchmarkLayout();
+        printWorkingSet();
+        return 0;
+    }
+#ifdef AURELIA_BENCH_D3D11
+    const bool mixed = argc == 3 && std::string_view(argv[1]) == "--mixed";
+    if ((argc == 2 && std::string_view(argv[1]) != "--next") ||
+        (argc == 3 && std::string_view(argv[1]) == "--gpu")) {
+        benchmarkGpu(argv[argc-1]);
+        printWorkingSet();
+        return 0;
+    }
+#endif
+    ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
+#ifdef AURELIA_BENCH_NEXT
+    if (argc == 2 && std::string_view(argv[1]) == "--next") { benchmarkNext(); return 0; }
+#endif
+    for (int widgets : {100,500,1000,5000}) {
+        for (bool moving : {false,true}) {
+            aurelia::AnimationStore store;
+            const auto name = std::string(moving ? "spring_moving_" : "spring_idle_") + std::to_string(widgets);
+            measure(name.c_str(),1200,[&](int frame) {
+                store.beginFrame(1.0f/60);
+                float total = 0;
+                for (int i=0; i<widgets; ++i)
+                    total += store.animate<aurelia::Spring>(aurelia::WidgetID{static_cast<ImGuiID>(i+1)},
+                        "long_named_animation_property", moving && (frame/30)%2 ? 1.0f : 0.0f);
+                result = total;
+            });
+        }
+
+        aurelia::AureliaContext ui;
+        ui.initialize();
+        ImGui::SetCurrentContext(ui.imguiContext());
+        setIO();
+        std::vector<std::string> labels;
+        for (int i=0; i<widgets; ++i) labels.push_back("Widget " + std::to_string(i));
+        for (const bool allVisible : {false,true}) {
+            auto& io = ImGui::GetIO();
+            const float bottom = allVisible ? 160.0f + 44.0f * ((widgets+3)/4) : 700.0f;
+            io.DisplaySize.y = bottom + 20.0f;
+            io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+            const auto name = std::string(allVisible ? "ui_visible_" : "ui_clipped_") + std::to_string(widgets);
+            int visible = 0;
+            const auto draw = [&](bool validate) {
+                ImGui::NewFrame();
+                ui.beginFrame();
+                for (int w=0; w<4; ++w) {
+                    const auto title = std::array{"First","Second","Third","Fourth"}[w];
+                    aurelia::WindowOptions options{};
+                    const float x = static_cast<float>(w*310);
+                    options.bounds = {{x,10},{x+300,bottom}};
+                    if (ui.beginWindow(title, options)) {
+                        if (ui.beginPanel("Panel")) {
+                            for (int i=w; i<widgets; i+=4) {
+                                (void)ui.button(labels[i].c_str());
+                                if (validate && ImGui::IsItemVisible()) ++visible;
+                            }
+                        }
+                        ui.endPanel();
+                    }
+                    ui.endWindow();
+                }
+                ui.endFrame();
+                ImGui::Render();
+            };
+            draw(false);
+            draw(true);
+            const auto* data = ImGui::GetDrawData();
+            int commands = 0;
+            for (const auto* list : data->CmdLists)
+                for (const auto& command : list->CmdBuffer)
+                    if (command.ElemCount || command.UserCallback) ++commands;
+            std::fprintf(stderr,"%s: commands=%d vertices=%d indices=%d\n",
+                         name.c_str(),commands,data->TotalVtxCount,data->TotalIdxCount);
+            if ((allVisible && visible != widgets) || (!allVisible && widgets >= 500 && visible*2 >= widgets)) {
+                std::fprintf(stderr,"%s: unexpected visibility %d/%d\n",name.c_str(),visible,widgets);
+                return 1;
+            }
+            std::fprintf(stderr,"%s: visible=%d/%d\n",name.c_str(),visible,widgets);
+            measure(name.c_str(), 900, [&](int) { draw(false); }, 1, 120);
+        }
+    }
+    benchmarkLayout();
+    aurelia::AureliaContext context;
+    context.initialize();
+    ImGui::SetCurrentContext(context.imguiContext());
+    setIO();
+    measure("ui_hidden",1200,[&](int) {
+        ImGui::NewFrame();
+        context.beginFrame();
+        context.endFrame();
+        ImGui::Render();
+    });
+    measure("context_cycle",1200,[&](int) {
+        aurelia::AureliaContext ui;
+        ui.initialize();
+        ui.shutdown();
+    });
+#ifdef AURELIA_BENCH_D3D11
+    if (mixed) benchmarkGpu(argv[2]);
+#endif
+    printWorkingSet();
+}

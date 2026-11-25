@@ -1,0 +1,658 @@
+#include "demo_ui.hpp"
+#include <algorithm>
+#include <cmath>
+#include <span>
+
+namespace {
+constexpr std::array<const char*,11> galleryPages{
+    "Overview", "Components", "Layout", "Animation", "Themes", "Typography",
+    "Icons", "Effects", "Notifications", "Complex UI Examples", "Performance & Debug"
+};
+constexpr std::array<const char*,4> themeNames{"Modern Dark","Modern Light","Minimal","Glass"};
+
+struct GalleryColors {
+    explicit GalleryColors(const aurelia::Palette& c) {
+        ImGui::PushStyleColor(ImGuiCol_Text,c.text);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg,c.panel);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg,c.overlay);
+        ImGui::PushStyleColor(ImGuiCol_Border,c.border);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,c.button);
+        ImGui::PushStyleColor(ImGuiCol_Button,c.button);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,c.buttonHovered);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,c.buttonHeld);
+        ImGui::PushStyleColor(ImGuiCol_Header,c.button);
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered,c.buttonHovered);
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive,c.buttonHeld);
+        ImGui::PushStyleColor(ImGuiCol_TitleBg,c.button);
+        ImGui::PushStyleColor(ImGuiCol_TitleBgActive,c.selected);
+        ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg,IM_COL32(9,15,28,155));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding,8.0f);
+    }
+    ~GalleryColors() { ImGui::PopStyleVar(); ImGui::PopStyleColor(14); }
+};
+using namespace aurelia;
+constexpr std::array<ImU32,4> accentColors{
+    IM_COL32(61,125,243,255), IM_COL32(94,177,231,255),
+    IM_COL32(168,113,226,255), IM_COL32(73,184,149,255)
+};
+constexpr std::array<const char*,4> accentNames{
+    "Blue", "Ice", "Violet", "Emerald"
+};
+constexpr std::array<const char*,5> controlAccentNames{
+    "Use theme", "Blue", "Ice", "Violet", "Emerald"
+};
+ImU32 controlAccent(int index) {
+    return index == 0 ? 0u : accentColors[static_cast<std::size_t>(index-1)];
+}
+void colorOption(ControlAppearance& appearance, int index) {
+    appearance.accent = controlAccent(index);
+}
+}
+
+bool DemoUI::matches(std::string_view text) const noexcept {
+    return !searchOpen_ || aurelia::search::matches(text,searchText_.data());
+}
+
+void DemoUI::configureTheme(aurelia::AureliaContext& ui) {
+    auto theme=gallery_ ? aurelia::makeTheme(static_cast<aurelia::ThemePreset>(themePreset_)) :
+                         aurelia::makeModeTheme(mode_);
+    if (!gallery_ || accentPreset_ != 0) {
+        theme.colors.accent=accentColors[static_cast<std::size_t>(accentPreset_)];
+        theme.colors.accentForeground=IM_COL32(11,17,29,255);
+    }
+    if (!gallery_) {
+        theme.metrics.rounding=rounding_;
+        theme.metrics.paddingX=padding_;
+    }
+    theme.motion.enabled=motionEnabled_;
+    theme.motion.speed=motionSpeed_;
+    theme.scrollbar.thumbWidth=scrollbarThickness_;
+    theme.scrollbar.hoverThumbWidth=scrollbarThickness_+3.0f;
+    theme.scrollbar.fadeSeconds=scrollbarFade_;
+    theme.scrollbar.wheelStep=scrollbarWheelStep_;
+    theme.scrollbar.idleOpacity=scrollbarIdleOpacity_;
+    if (!gallery_) theme.scrollbar.thumbColor=IM_COL32(147,174,209,255);
+    ui.setTheme(theme);
+    ui.setScale(uiScale_);
+    ImGui::GetStyle().FontScaleDpi=uiScale_;
+    textOptions_.maxBytes=static_cast<std::size_t>(maxInputBytes_);
+    sliderOptions_.decimals=sliderDecimals_;
+    rangeOptions_.decimals=rangeDecimals_;
+    colorOption(textOptions_.appearance,textAccent_);
+    colorOption(sliderOptions_.appearance,sliderAccent_);
+    colorOption(rangeOptions_.appearance,rangeAccent_);
+    colorOption(enumOptions_.appearance,enumAccent_);
+    colorOption(keybindOptions_.appearance,keybindAccent_);
+    textOptions_.appearance.rounding=textRounding_;
+    sliderOptions_.appearance.rounding=sliderRounding_;
+    rangeOptions_.appearance.rounding=rangeRounding_;
+    enumOptions_.appearance.rounding=enumRounding_;
+    keybindOptions_.appearance.rounding=keybindRounding_;
+}
+
+void DemoUI::drawToolbar(aurelia::AureliaContext& ui) {
+    const float s=ui.scale();
+    const ImVec2 rowStart=ImGui::GetCursorScreenPos();
+    // Native ImGui buttons keep keyboard focus and tab-navigation intact.
+    if (ImGui::Button(mode_==aurelia::UIMode::Modern ? "Mode: Modern" : "Mode: Classic")) {
+        mode_=mode_==aurelia::UIMode::Modern ? aurelia::UIMode::Classic : aurelia::UIMode::Modern;
+        transitionAge_=0.0f;
+    }
+    ImGui::SameLine(0,6.0f*s);
+    if (ImGui::Button(showCustomization_ ? "Back to controls" : "UI settings")) {
+        showCustomization_=!showCustomization_;
+        transitionAge_=0.0f;
+    }
+    ImGui::SameLine(0,6.0f*s);
+    if (ImGui::Button(searchOpen_ ? "Close search" : "Search")) {
+        searchOpen_=!searchOpen_;
+        focusSearch_=searchOpen_;
+        if (!searchOpen_) searchText_.fill(0);
+    }
+    ImGui::SameLine(0,6.0f*s);
+    const ImVec2 cursor=ImGui::GetCursorScreenPos();
+    const float space=(std::max)(0.0f,ImGui::GetContentRegionAvail().x-6*s);
+    searchProgress_=aurelia::search::advance(searchProgress_,searchOpen_,
+        (std::clamp)(ImGui::GetIO().DeltaTime,0.0f,0.10f),0.24f);
+    const float progress=aurelia::ease(aurelia::Easing::OutCubic,searchProgress_);
+    const auto span=aurelia::search::centered(cursor.x+space*0.5f,
+        (std::min)(space,300.0f*s),progress);
+    if (span.width()>0.25f) {
+        const aurelia::Rect background{{span.left,cursor.y},{span.right,cursor.y+25*s}};
+        ImGui::GetWindowDrawList()->AddRectFilled(background.min,background.max,
+            ui.theme().colors.button,6.0f*s);
+        ImGui::SetCursorScreenPos({span.left,cursor.y});
+        if (searchOpen_ && span.width() >= 65.0f*s) {
+            ImGui::SetNextItemWidth(span.width());
+            if (focusSearch_) { ImGui::SetKeyboardFocusHere(); focusSearch_=false; }
+            ImGui::InputText("##search",searchText_.data(),searchText_.size());
+        } else {
+            ImGui::Dummy({span.width(),25*s});
+        }
+    }
+    // After the centered absolute-position input, begin subsequent content on a
+    // new line regardless of open/closed search state.
+    ImGui::SetCursorScreenPos({rowStart.x,rowStart.y+30*s});
+    ImGui::Dummy({1.0f,1.0f});
+}
+
+void DemoUI::drawDetails(aurelia::AureliaContext& ui) {
+    using namespace aurelia;
+    if (showCustomization_) { drawCustomization(ui); return; }
+    const auto pages=model_.pages();
+    ui.text(model_.category()==2 ? "EFFECTS" : "SETTINGS",FontRole::Small);
+    ui.text(pages[static_cast<std::size_t>(model_.page())],FontRole::Heading);
+    ui.text("INTERACTIVE CONTROLS",FontRole::Small);
+    if (matches("Preset name")) ui.textInput("Preset name",&presetName_,textOptions_);
+    if (matches("Brightness")) ui.slider("Brightness",&brightness_,0.0f,1.0f,sliderOptions_);
+    if (matches("Depth range")) ui.rangeSlider("Depth range",&depthNear_,&depthFar_,0.0f,100.0f,rangeOptions_);
+    static constexpr std::array<const char*,4> qualityOptions{"Low","Medium","High","Ultra"};
+    if (matches("Quality")) ui.enumSelect("Quality",&quality_,qualityOptions,enumOptions_);
+    if (matches("Hotkey")) ui.keybind("Hotkey",&shortcut_,keybindOptions_);
+    ui.text("OPTIONS",FontRole::Small);
+    const auto labels=model_.settings();
+    int shown=0;
+    for (int i=0;i<DemoModel::settingsCount;++i)
+        if (matches(labels[static_cast<std::size_t>(i)])) {
+            ui.toggle(labels[static_cast<std::size_t>(i)],model_.value(i));
+            ++shown;
+        }
+    if (shown==0 && searchOpen_ && searchText_[0]) ui.text("No matching settings",FontRole::Small);
+    if (matches("Apply changes") && ui.button("Apply changes")) ui.notify("Settings applied",2.0f);
+    if (matches("Toggle demo VSync") && ui.button("Toggle demo VSync")) vsync_=!vsync_;
+}
+
+void DemoUI::drawCustomization(aurelia::AureliaContext& ui) {
+    using namespace aurelia;
+    ui.text("UI SETTINGS  /  LIVE PREVIEW",FontRole::Heading);
+    ui.text("GLOBAL THEME",FontRole::Small);
+    ui.toggle("Enable motion",motionEnabled_);
+    ui.enumSelect("Accent palette",&accentPreset_,accentNames);
+    ui.slider("UI scale",&uiScale_,0.8f,1.3f);
+    ui.slider("Corner radius",&rounding_,0.0f,20.0f);
+    ui.slider("Panel padding",&padding_,6.0f,24.0f);
+    ui.text("SCROLLBAR & WINDOW",FontRole::Small);
+    ui.toggle("Custom scrollbar",customScrollbar_);
+    ui.toggle("Smooth wheel",smoothScroll_);
+    ui.toggle("Always show scroll thumb",alwaysShowScrollbar_);
+    ui.toggle("Show drag dots",showDragGrip_);
+    ui.slider("Scrollbar thickness",&scrollbarThickness_,2.0f,8.0f);
+    ui.slider("Scrollbar fade (seconds)",&scrollbarFade_,0.0f,0.4f);
+    ui.slider("Scroll wheel step",&scrollbarWheelStep_,16.0f,100.0f);
+    ui.slider("Idle scrollbar opacity",&scrollbarIdleOpacity_,0.1f,0.8f);
+    ui.text("INDIVIDUAL WIDGET OPTIONS",FontRole::Small);
+    ui.text("TEXT INPUT",FontRole::Small);
+    ui.toggle("Disable text input",textOptions_.disabled);
+    ui.slider("Text focus time",&textOptions_.motionSeconds,0.0f,1.0f);
+    ui.slider("Text label ratio",&textOptions_.labelRatio,0.2f,0.8f);
+    ui.slider("Text capacity (bytes)",&maxInputBytes_,16.0f,256.0f);
+    ui.enumSelect("Text accent",&textAccent_,controlAccentNames);
+    ui.slider("Text rounding",&textRounding_,0.0f,20.0f);
+    ui.text("SLIDER",FontRole::Small);
+    ui.toggle("Disable slider",sliderOptions_.disabled);
+    ui.toggle("Edit slider as text",sliderOptions_.editable);
+    ui.slider("Slider motion",&sliderOptions_.motionSeconds,0.0f,1.0f);
+    ui.slider("Slider editor width",&sliderOptions_.editorWidth,40.0f,160.0f);
+    ui.enumSelect("Slider decimals",&sliderDecimals_,
+        std::array<const char*,5>{"0","1","2","3","4"});
+    ui.enumSelect("Slider accent",&sliderAccent_,controlAccentNames);
+    ui.slider("Slider field rounding",&sliderRounding_,0.0f,20.0f);
+    ui.text("RANGE SLIDER",FontRole::Small);
+    ui.toggle("Disable range",rangeOptions_.disabled);
+    ui.toggle("Edit range as text",rangeOptions_.editable);
+    ui.slider("Range motion",&rangeOptions_.motionSeconds,0.0f,1.0f);
+    ui.slider("Range editor width",&rangeOptions_.editorWidth,40.0f,140.0f);
+    ui.enumSelect("Range decimals",&rangeDecimals_,
+        std::array<const char*,4>{"0","1","2","3"});
+    ui.enumSelect("Range accent",&rangeAccent_,controlAccentNames);
+    ui.slider("Range field rounding",&rangeRounding_,0.0f,20.0f);
+    ui.text("ENUM SELECT",FontRole::Small);
+    ui.toggle("Disable enum",enumOptions_.disabled);
+    ui.slider("Enum motion",&enumOptions_.motionSeconds,0.0f,1.0f);
+    ui.slider("Enum label ratio",&enumOptions_.labelRatio,0.2f,0.8f);
+    ui.slider("Enum popup height",&enumOptions_.maxPopupHeight,80.0f,450.0f);
+    ui.enumSelect("Enum accent",&enumAccent_,controlAccentNames);
+    ui.slider("Enum rounding",&enumRounding_,0.0f,20.0f);
+    ui.text("KEYBIND",FontRole::Small);
+    ui.toggle("Disable keybind",keybindOptions_.disabled);
+    ui.slider("Keybind motion",&keybindOptions_.motionSeconds,0.0f,1.0f);
+    ui.slider("Keybind label ratio",&keybindOptions_.labelRatio,0.2f,0.8f);
+    ui.enumSelect("Keybind accent",&keybindAccent_,controlAccentNames);
+    ui.slider("Keybind rounding",&keybindRounding_,0.0f,20.0f);
+    if (ui.button("Reset UI settings")) {
+        uiScale_=1; rounding_=10; padding_=13; motionEnabled_=true; accentPreset_=0;
+        textAccent_=sliderAccent_=rangeAccent_=enumAccent_=keybindAccent_=0;
+        sliderDecimals_=2; rangeDecimals_=1; maxInputBytes_=64;
+        textRounding_=sliderRounding_=rangeRounding_=enumRounding_=keybindRounding_=6;
+        textOptions_=TextInputOptions{.maxBytes=64,.labelRatio=0.42f};
+        sliderOptions_={}; rangeOptions_={};
+        enumOptions_=EnumSelectOptions{.labelRatio=0.42f};
+        keybindOptions_=KeybindOptions{.labelRatio=0.42f};
+        customScrollbar_=true; smoothScroll_=true; alwaysShowScrollbar_=false;
+        showDragGrip_=false; scrollbarThickness_=4.0f; scrollbarFade_=0.16f;
+        scrollbarWheelStep_=42.0f; scrollbarIdleOpacity_=0.34f;
+    }
+}
+
+void DemoUI::drawModern(aurelia::AureliaContext& ui) {
+    using namespace aurelia;
+    const float gap=10.0f*ui.scale();
+    const float available=ImGui::GetContentRegionAvail().x;
+    const float sidebarBasis=(std::min)(182.0f*ui.scale(),(std::max)(112.0f*ui.scale(),available*0.19f));
+    const float listBasis=(std::min)(260.0f*ui.scale(),(std::max)(125.0f*ui.scale(),available*0.255f));
+    // Preserve panel minimum widths when the preview is narrow.
+    const std::array<layout::FlexItem,3> columns{{
+        {sidebarBasis,0,1,112.0f*ui.scale()},
+        {listBasis,0,1,125.0f*ui.scale()},
+        {(std::max)(80.0f,available-sidebarBasis-listBasis-2*gap),1,1,80.0f}
+    }};
+    const auto tracks=layout::flex({{0,0},{(std::max)(0.0f,available),1.0f}}, columns,
+                                  {layout::Axis::Row,gap});
+    const float sidebarWidth=tracks[0].width();
+    const float listWidth=tracks[1].width();
+    const float rightWidth=tracks[2].width();
+    if (ui.beginPanel("sidebar",{sidebarWidth,0},scrollbarOptions())) {
+        ui.text("AURELIA",FontRole::Heading);
+        ui.text("Modern / three columns",FontRole::Small);
+        ui.text("NAVIGATION",FontRole::Small);
+        const int selected=model_.category(); int pending=selected;
+        for (int i=0;i<DemoModel::categoryCount;++i) {
+            const auto label=model_.categories()[static_cast<std::size_t>(i)];
+            bool found=matches(label);
+            for (auto page:model_.pagesForCategory(i)) found=found||matches(page);
+            if (found && ui.selectionRow(label,selected==i)) pending=i;
+        }
+        if (model_.selectCategory(pending)) transitionAge_=0;
+        ui.text("DEMO / 0.2.0 PREVIEW",FontRole::Small);
+    }
+    ui.endPanel(); ImGui::SameLine(0,gap);
+    if (ui.beginPanel("selection",{listWidth,0},scrollbarOptions())) {
+        ui.text(model_.category()==2?"MAP SELECTION":"PAGES",FontRole::Small);
+        const auto pages=model_.pages();
+        const int selected=model_.page(); int pending=selected;
+        for (int i=0;i<static_cast<int>(pages.size());++i)
+            if (matches(pages[static_cast<std::size_t>(i)]) &&
+                ui.selectionRow(pages[static_cast<std::size_t>(i)],selected==i)) pending=i;
+        if (model_.selectPage(pending)) transitionAge_=0;
+    }
+    ui.endPanel(); ImGui::SameLine(0,gap);
+    if (ui.beginPanel("details",{rightWidth,0},scrollbarOptions())) drawDetails(ui);
+    ui.endPanel();
+}
+
+void DemoUI::drawClassic(aurelia::AureliaContext& ui) {
+    using namespace aurelia;
+    ImGui::TextUnformatted("CLASSIC  /  CATEGORY WINDOWS");
+    const float available=ImGui::GetContentRegionAvail().x;
+    const float gap=5.0f*ui.scale();
+    const float cardHeight=184.0f*ui.scale();
+    std::array<layout::GridItem,DemoModel::categoryCount> cardItems{};
+    for (auto& item:cardItems) item.height=cardHeight;
+    const auto cardGrid=layout::grid({{0,0},{(std::max)(0.0f,available),cardHeight}},cardItems,
+                                      {0,165.0f*ui.scale(),gap,gap});
+    int nextCategory=model_.category(), nextPage=model_.page();
+    for (int category=0;category<DemoModel::categoryCount;++category) {
+        // Each category card scrolls independently.
+        ImGui::PushID(category);
+        const auto title=model_.categories()[static_cast<std::size_t>(category)];
+        const float cardWidth=(std::max)(1.0f,cardGrid.items[static_cast<std::size_t>(category)].width());
+        if (ui.beginPanel("classic-card",{cardWidth,cardHeight},scrollbarOptions())) {
+            if (ui.button(title)) { nextCategory=category; nextPage=model_.pageOf(category); }
+            const auto pages=model_.pagesForCategory(category);
+            for (int i=0;i<static_cast<int>(pages.size());++i) {
+                const auto page=pages[static_cast<std::size_t>(i)];
+                if (matches(page) && ui.selectionRow(page,
+                        model_.category()==category && model_.pageOf(category)==i)) {
+                    nextCategory=category; nextPage=i;
+                }
+            }
+        }
+        ui.endPanel(); ImGui::PopID();
+        if (category+1<DemoModel::categoryCount &&
+            cardGrid.items[static_cast<std::size_t>(category)].min.y ==
+            cardGrid.items[static_cast<std::size_t>(category+1)].min.y)
+            ImGui::SameLine(0,gap);
+    }
+    if (model_.selectCategory(nextCategory)) transitionAge_=0;
+    if (model_.selectPage(nextPage)) transitionAge_=0;
+    ImGui::Dummy({1.0f,6.0f*ui.scale()});
+    const float detailHeight=ImGui::GetContentRegionAvail().y;
+    if (ui.beginPanel("classic-details",{available,(std::max)(20.0f,detailHeight)},scrollbarOptions())) drawDetails(ui);
+    ui.endPanel();
+}
+
+void DemoUI::configureShowcase(int page, aurelia::ThemePreset theme, float scale, bool workbench, bool blur) {
+    page_ = (std::clamp)(page,0,static_cast<int>(galleryPages.size())-1);
+    themePreset_ = static_cast<int>(theme);
+    uiScale_ = scale;
+    gallery_ = !workbench;
+    blurEnabled_ = blur;
+}
+
+void DemoUI::drawGallery(aurelia::AureliaContext& ui) {
+    const float scale = ui.scale();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const bool sidebar = width >= 560*scale;
+    if (ImGui::Button("Open workbench")) gallery_ = false;
+    ImGui::SameLine();
+    if (ImGui::Button(themePreset_ == 1 ? "Dark theme" : "Light theme"))
+        themePreset_ = themePreset_ == 1 ? 0 : 1;
+    if (!sidebar) {
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::Combo("##Gallery page",&page_,galleryPages.data(),static_cast<int>(galleryPages.size()));
+    }
+
+    const float height = (std::max)(1.0f,ImGui::GetContentRegionAvail().y);
+    const auto origin = ImGui::GetCursorScreenPos();
+    const float navWidth = sidebar ? 188*scale : 0.0f;
+    const float gap = sidebar ? 12*scale : 0.0f;
+    if (sidebar) {
+        if (auto nav = ui.panel("gallery navigation",{navWidth,height},{true,false,false}); nav) {
+            ui.text("Component gallery",FontRole::Label);
+            ui.separator();
+            for (int i=0; i<static_cast<int>(galleryPages.size()); ++i)
+                if (ui.selectionRow(galleryPages[i],page_ == i)) page_ = i;
+        }
+        ImGui::SetCursorScreenPos({origin.x+navWidth+gap,origin.y});
+    }
+    if (auto body = ui.panel(galleryPages[page_],{(std::max)(1.0f,width-navWidth-gap),height},
+                             {true,false,false}); body)
+        drawGalleryPage(ui);
+}
+
+void DemoUI::drawGalleryPage(aurelia::AureliaContext& ui) {
+    using namespace aurelia;
+    const auto pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+    pageCenter_ = {pos.x+size.x*0.5f,pos.y+size.y*0.5f};
+    ui.text(galleryPages[page_],FontRole::Display);
+    ui.separator();
+    switch (page_) {
+    case 0:
+        ui.sectionHeader("Build with Aurelia","Controls, layouts and theming for native tools.");
+        if (ui.button("Explore components",{.style=ButtonStyle::Primary})) page_ = 1;
+        if (ui.button("Open settings example",{.style=ButtonStyle::Quiet})) page_ = 9;
+        ui.spacer(12);
+        ui.sectionHeader("Getting started","Create a frame scope, open a panel, then compose widgets.");
+        ui.text("if (auto card = ui.panel(\"preferences\"); card) {",FontRole::Mono);
+        ui.text("    ui.checkbox(\"Autosave\", autosave);",FontRole::Mono);
+        ui.text("}",FontRole::Mono);
+        break;
+    case 1: {
+        if (captureControls_) {
+            const auto target = [&](int control) {
+                if (focusAction_ && captureControls_ == control) {
+                    ImGui::SetKeyboardFocusHere();
+                    ImGui::SetNavCursorVisible(true);
+                    focusAction_ = false;
+                }
+            };
+            target(1);
+            ui.select("Timing mode",select_,{
+                {Quality::Balanced,"Normalized"},{Quality::High,"Fixed seconds"},
+                {Quality::Low,"Match notification lifetime and animation settings"}});
+            if (captureControls_ == 1) {
+                const auto a=ImGui::GetItemRectMin(), b=ImGui::GetItemRectMax();
+                controlCenter_={(a.x+b.x)*0.5f,(a.y+b.y)*0.5f};
+            }
+            target(2);
+            ui.checkbox("Loop",checkbox_);
+            target(3);
+            ui.toggle("Material effect",galleryToggle_);
+            ui.select("Disabled",select_,{{Quality::Balanced,"Normalized"}},{.disabled=true});
+            ui.textInput("Message",projectName_);
+            ui.slider("Progress",previewLevel_);
+            return;
+        }
+        ui.sectionHeader("Actions","Hover, click or use Tab to inspect the interaction states.");
+        if (focusAction_) { ImGui::SetKeyboardFocusHere(); focusAction_ = false; }
+        const auto action = ui.button("Apply changes",{.style=ButtonStyle::Primary,.tooltip="Save the current preferences."});
+        if (action)
+            ui.notify("Preferences saved",2,ToastTone::Success);
+        const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        actionCenter_ = {(a.x+b.x)*0.5f,(a.y+b.y)*0.5f};
+        ui.button("Unavailable",{.disabled=true,.tooltip="Available after connecting a workspace."});
+        ui.button("Syncing workspace",{.loading=true});
+        ui.checkbox("Enable notifications",checkbox_);
+        ui.toggle("Show activity",galleryToggle_);
+        ui.select("Quality",select_,{{Quality::Balanced,"Balanced"},{Quality::High,"High"},{Quality::Low,"Low"}});
+        ui.checkbox("Show code",showCode_);
+        if (showCode_) {
+            ui.text("ui.button(\"Apply\", {.style=ButtonStyle::Primary});",FontRole::Mono);
+            ui.text(action.hovered ? "Hovered" : action.focused ? "Focused" :
+                    action.active ? "Active" : "Idle",FontRole::Small);
+        }
+        if (ui.button("Open confirmation") || captureOverlay_ == 2)
+            ImGui::OpenPopup("Confirm changes");
+        const bool popupRequested = ui.button("Open popup") || captureOverlay_ == 1;
+        if (popupRequested) ImGui::OpenPopup("Available actions");
+        if (ImGui::IsPopupOpen("Available actions")) {
+            const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+            ImGui::SetNextWindowPos({min.x,max.y+3*ui.scale()},ImGuiCond_Appearing);
+        }
+        captureOverlay_ = 0;
+        if (!ImGui::IsPopupOpen("Available actions") && !ImGui::IsPopupOpen("Confirm changes")) break;
+        const auto& theme = ui.theme();
+        const float s = ui.scale();
+        const float radius = theme.metrics.rounding*0.8f*s;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{12*s,10*s});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,radius);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding,radius);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,theme.metrics.borderWidth*s);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize,theme.metrics.borderWidth*s);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,theme.metrics.rounding*0.6f*s);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg,theme.colors.overlay);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg,theme.colors.overlay);
+        ImGui::PushStyleColor(ImGuiCol_Border,theme.colors.border);
+        ImGui::PushStyleColor(ImGuiCol_Text,theme.colors.text);
+        ImGui::PushStyleColor(ImGuiCol_TitleBgActive,theme.colors.selected);
+        ImGui::PushStyleColor(ImGuiCol_Button,theme.colors.button);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,theme.colors.buttonHovered);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,theme.colors.buttonHeld);
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered,theme.colors.buttonHovered);
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive,theme.colors.buttonHeld);
+        if (ImGui::BeginPopup("Available actions")) {
+            if (ImGui::MenuItem("Send notification")) ui.notify("Popup action complete");
+            ImGui::EndPopup();
+        }
+        if (ImGui::BeginPopupModal("Confirm changes",nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Apply these preferences to the current workspace?");
+            if (ImGui::Button("Apply")) {
+                ui.notify("Preferences saved",2,ToastTone::Success);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor(10);
+        ImGui::PopStyleVar(6);
+        break;
+    }
+    case 2: {
+        ui.sectionHeader("Responsive cards","Flow and slots reuse the same widget and renderer pipeline.");
+        ui.row({.gap=8},[&] {
+            ui.id(std::uint64_t{191},[&] { ui.button("First"); });
+            ui.id(std::uint64_t{192},[&] { ui.button("Second"); });
+        });
+        ui.spacer(6);
+        ui.row({.gap=8,.height=92},{Size::fill(),Size::fixed(156)},[&] {
+            ui.cell(1,[&] {
+                ui.disabled(true,[&] { ui.button("Disabled"); });
+            });
+            ui.cell(0,[&] {
+                ui.style({.accent=ui.theme().colors.info,.rounding=4},[&] {
+                    ui.button("Scoped style",{.style=ButtonStyle::Primary});
+                });
+                ui.font(FontRole::Small,[&] { ui.textWrapped("This slot fills the space left by the fixed column."); });
+            });
+        });
+        ui.separator();
+        auto area = ui.layoutArea();
+        layout::LayoutNode root{.id=1,.kind=layout::NodeKind::Column};
+        root.children={{.id=2,.intrinsic=ui.measureText("Measured text")},
+                       {.id=3,.intrinsic=ui.measureButton("Measured action")}};
+        area.max.y = area.min.y+root.children[0].intrinsic.y+root.children[1].intrinsic.y;
+        ui.measured(layout::layoutTree(root,area),[&] {
+            ui.cell(0,[&] { ui.text("Measured text"); });
+            ui.cell(1,[&] { ui.button("Measured action"); });
+        });
+        if (ui.button("Open auto-fit example")) showAutoFit_ = true;
+        break;
+    }
+    case 3: {
+        ui.sectionHeader("Transitions","Toggle the target and compare animated and reduced-motion states.");
+        if (ui.button(expanded_ ? "Reset progress" : "Complete progress",{.style=ButtonStyle::Primary}))
+            expanded_ = !expanded_;
+        const auto id = WidgetID{ImGui::GetID("progress transition")};
+        const float target = expanded_ ? 1.0f : 0.18f;
+        const float amount = motionEnabled_ ? ui.animate<Tween>(id,"progress",target,{0.45f}) : target;
+        ui.progressBar(amount,"Completion");
+        ui.toggle("Enable motion",motionEnabled_);
+        ui.slider("Motion speed",&motionSpeed_,0.25f,3.0f);
+        break;
+    }
+    case 4:
+        ui.sectionHeader("Appearance","Theme changes apply to the gallery and its overlays.");
+        ui.enumSelect("Theme",&themePreset_,themeNames);
+        ui.enumSelect("Accent",&accentPreset_,accentNames);
+        ui.slider("UI scale",&uiScale_,0.8f,2.0f);
+        ui.button("Primary action",{.style=ButtonStyle::Primary});
+        ui.button("Secondary action");
+        break;
+    case 5:
+        ui.text("Workspace overview",FontRole::Display);
+        ui.text("Typography and hierarchy",FontRole::Heading);
+        ui.text("Project settings",FontRole::Title);
+        ui.text("Body text uses the workspace font atlas.");
+        ui.text("Autosave interval",FontRole::Label);
+        ui.text("Caption / secondary information",FontRole::Small);
+        ui.text("UTF-8 / 0123456789",FontRole::Mono);
+        ui.textWrapped("Long labels and descriptions wrap inside the panel, including when the window is narrow or the UI is enlarged.");
+        ui.textWrapped(reinterpret_cast<const char*>(u8"\u65e5\u672c\u8a9e\u306e\u8868\u793a\u30b5\u30f3\u30d7\u30eb"));
+        break;
+    case 6: {
+        ui.sectionHeader("Vector marks","Draw simple icons using the current theme and draw list.");
+        ui.spacer(44);
+        const float s=ui.scale();
+        const auto p=ImGui::GetItemRectMin();
+        const auto accent=ui.theme().colors.accent;
+        ui.Draw<Shape::FilledCircle>(Circle{{p.x+18*s,p.y+20*s},11*s},Fill{accent});
+        ui.Draw<Shape::FilledTriangle>(Triangle{{p.x+51*s,p.y+31*s},{p.x+63*s,p.y+9*s},
+                                               {p.x+75*s,p.y+31*s}},Fill{accent});
+        ui.Draw<Shape::FilledRect | ShapeModifier::Round>(
+            Rect{{p.x+97*s,p.y+9*s},{p.x+121*s,p.y+31*s}},Fill{accent},Rounded{4*s});
+        break;
+    }
+    case 7:
+        ui.sectionHeader("Backdrop blur","The same layout works with an opaque surface when Blur is off.");
+        ui.toggle("Enable Blur",blurEnabled_);
+        ui.text("Win32 / D3D11");
+        break;
+    case 8:
+        ui.sectionHeader("Toasts","Notifications use the theme's semantic colors.");
+        if (ui.button("Success",{.style=ButtonStyle::Primary})) ui.notify("Project saved",3,ToastTone::Success);
+        if (captureControls_ == 4) {
+            const auto a=ImGui::GetItemRectMin(), b=ImGui::GetItemRectMax();
+            controlCenter_={(a.x+b.x)*0.5f,(a.y+b.y)*0.5f};
+        }
+        if (ui.button("Warning")) ui.notify("Network connection is slow",3,ToastTone::Warning);
+        if (ui.button("Error")) ui.notify("Export failed",3,ToastTone::Error);
+        if (ui.button("Information")) ui.notify("Sync will restart shortly",3,ToastTone::Info);
+        break;
+    case 9: {
+        ui.sectionHeader("Workspace settings","A form composed from basic widgets and a themed panel.");
+        ui.textInput("Project name",projectName_);
+        ui.checkbox("Enable notifications",checkbox_);
+        const auto response = ui.slider("Sync limit",previewLevel_);
+        if (response.committed) ui.notify("Sync limit committed",2,ToastTone::Info);
+        ui.progressBar(previewLevel_,"Storage quota");
+        if (ui.button("Save workspace",{.style=ButtonStyle::Primary}))
+            ui.notify("Workspace preferences saved",3,ToastTone::Success);
+        break;
+    }
+    case 10: {
+        ui.sectionHeader("Virtual list","Dear ImGui's clipper submits only the visible rows.");
+        ui.text("5,000 rows  |  Inspect draw lists in Debug");
+        if (ImGui::Button("Toggle ImGui debug window")) showCode_ = !showCode_;
+        if (auto list=ui.panel("virtual rows",{0,240*ui.scale()},{true,false,false}); list) {
+            ImGuiListClipper clipper;
+            clipper.Begin(5000);
+            while (clipper.Step())
+                for (int row=clipper.DisplayStart; row<clipper.DisplayEnd; ++row)
+                    ImGui::Text("Activity item %04d",row+1);
+        }
+        if (showCode_) ImGui::ShowMetricsWindow();
+        break;
+    }
+    }
+}
+
+void DemoUI::draw(aurelia::AureliaContext& ui, ImTextureID blurredBackdrop) {
+    using namespace aurelia;
+    const float dt=(std::clamp)(ImGui::GetIO().DeltaTime,0.0f,0.10f);
+    transitionAge_=(std::min)(0.30f,transitionAge_+dt);
+    configureTheme(ui);
+    const ImVec2 screen=ImGui::GetIO().DisplaySize;
+    const Rect viewport{{0,0},screen};
+    const float width=(std::min)(1150.0f,screen.x*(gallery_ ? 0.94f : 0.84f));
+    const float height=(std::min)(710.0f,screen.y*(gallery_ ? 0.92f : 0.85f));
+    const ImVec2 origin{(screen.x-width)*0.5f,(screen.y-height)*0.5f};
+    WindowOptions options{};
+    options.bounds={origin,{origin.x+width,origin.y+height}};
+    options.draggable=true;
+    options.resizable=true;
+    options.minimumSize={(std::min)(520.0f,width)/ui.scale(),(std::min)(430.0f,height)/ui.scale()};
+    options.open=&shellOpen_;
+    options.dragHandleHeight=38.0f;
+    options.appearance.showDragGrip=showDragGrip_;
+    options.title=gallery_ ? "Aurelia" : mode_==UIMode::Modern ? "AURELIA / MODERN" : "AURELIA / CLASSIC";
+    options.appearance.backdropTexture=blurredBackdrop;
+    options.appearance.textureViewport=viewport;
+    options.appearance.tint=mode_==UIMode::Modern ? IM_COL32(17,22,36,183) : IM_COL32(16,23,30,215);
+    if (gallery_) {
+        const auto bg = ui.theme().colors.background;
+        options.appearance.tint = blurredBackdrop ? ((bg & ~IM_COL32_A_MASK) | (218u<<IM_COL32_A_SHIFT)) : bg;
+        options.appearance.border = ui.theme().colors.border;
+    }
+    options.appearance.rounding=mode_==UIMode::Modern ? 15.0f : 7.0f;
+    options.flags|=ImGuiWindowFlags_NoBringToFrontOnFocus;
+    // Child panels handle the wheel themselves when smooth mode is enabled.
+    // Prevent Dear ImGui forwarding their wheel to the parent Window as well.
+    if (smoothScroll_) options.flags|=ImGuiWindowFlags_NoScrollWithMouse;
+    if (!shellOpen_) {
+        ImGui::SetNextWindowPos({20,20},ImGuiCond_Always);
+        ImGui::Begin("Aurelia demo controls",nullptr,
+                    ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings);
+        if (ImGui::Button("Reopen Aurelia")) shellOpen_=true;
+        ImGui::End();
+        ui.drawNotifications(viewport); return;
+    }
+    {
+        GalleryColors colors(ui.theme().colors);
+        if (auto shell=ui.window("##AureliaShell",options); shell) {
+            if (gallery_) drawGallery(ui);
+            else {
+                if (ImGui::Button("Component gallery")) gallery_ = true;
+                ImGui::SameLine();
+                drawToolbar(ui);
+                if (mode_==UIMode::Modern) drawModern(ui);
+                else drawClassic(ui);
+            }
+        }
+    }
+    if (showAutoFit_) {
+        WindowOptions fit{.bounds={{screen.x*0.20f,screen.y*0.24f},{screen.x*0.80f,screen.y*0.75f}},
+            .open=&showAutoFit_,.width=Size::fixed((std::min)(450.0f,screen.x*0.60f)),
+            .height=Size::content(),.minSize={0,110}};
+        fit.appearance.tint = ui.theme().colors.overlay;
+        fit.appearance.border = ui.theme().colors.border;
+        ui.window("Auto-fit",fit,[&] {
+            ui.heading("Native auto-fit");
+            ui.textWrapped("The width is fixed. Native ImGui sizes the height from content.");
+            if (ui.button("Close")) showAutoFit_ = false;
+        });
+    }
+    ui.drawNotifications(viewport);
+}

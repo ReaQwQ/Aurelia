@@ -1,0 +1,41 @@
+# Build and QA
+/build/
+/build-*/
+/cmake-build-*/
+/artifacts/
+/out/
+/stage/
+/review.zip
+
+# IDE and local CMake
+/.vs/
+/CMakeCache.txt
+/CMakeFiles/
+/CTestTestfile.cmake
+/cmake_install.cmake
+/CMakeUserPresets.json
+/.idea/
+/.vscode/
+*.vcxproj.user
+
+# Build output
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.lib
+*.exp
+*.a
+*.so
+*.dylib
+__pycache__/
+*.py[cod]
+
+# Local state
+imgui.ini
+aurelia-capture.bmp
+*.log
+Thumbs.db
+.DS_Store

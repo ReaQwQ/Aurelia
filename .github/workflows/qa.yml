@@ -1,0 +1,75 @@
+name: Aurelia QA
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit-and-headless-smoke:
+    name: ${{ matrix.os }} / ${{ matrix.config }} / unit, integration and embedding
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@just
+      - name: Build + unit tests + headless smoke
+        run: just --set config ${{ matrix.config }} --set build_dir build/qa/${{ matrix.config }} qa
+      - name: Check external ImGui with FetchContent
+        shell: pwsh
+        run: |
+          cmake -S tests/Embedding -B build/integration/fetch -DAURELIA_CONSUMER_MODE=fetch "-DAURELIA_SOURCE=$PWD" "-DIMGUI_SOURCE=$PWD/build/qa/${{ matrix.config }}/_deps/aurelia_imgui_source-src" -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/integration/fetch --config ${{ matrix.config }} --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/integration/fetch -C ${{ matrix.config }} --output-on-failure --no-tests=error
+      - name: Check CPM Git integration
+        if: runner.os == 'Windows' && matrix.config == 'Release'
+        shell: pwsh
+        run: |
+          $cpm = "$PWD/build/CPM.cmake"
+          Invoke-WebRequest https://github.com/cpm-cmake/CPM.cmake/releases/download/v0.43.2/CPM.cmake -OutFile $cpm
+          cmake -S tests/Embedding -B build/integration/cpm -DAURELIA_CONSUMER_MODE=cpm "-DCPM_FILE=$cpm" "-DAURELIA_GIT_REPOSITORY=$PWD" "-DAURELIA_GIT_TAG=$env:GITHUB_SHA"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/integration/cpm --config Release --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/integration/cpm -C Release --output-on-failure --no-tests=error
+      - name: Check installed package
+        shell: pwsh
+        run: |
+          cmake --install build/qa/${{ matrix.config }} --config ${{ matrix.config }} --prefix "$PWD/build/stage"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake -S tests/Embedding -B build/integration/installed -DAURELIA_CONSUMER_MODE=package "-DCMAKE_PREFIX_PATH=$PWD/build/stage" -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/integration/installed --config ${{ matrix.config }} --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/integration/installed -C ${{ matrix.config }} --output-on-failure --no-tests=error
+      - name: Validate visible and clipped benchmark workloads
+        if: matrix.config == 'Release'
+        shell: pwsh
+        run: |
+          cmake -S tests/Benchmark -B build/benchmarks "-DCMAKE_PREFIX_PATH=$PWD/build/stage" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/benchmarks --config Release --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/benchmarks -C Release --output-on-failure --no-tests=error
+
+  clang-cl:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test with clang-cl
+        shell: pwsh
+        run: |
+          cmake -S . -B build/clang -T ClangCL
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($config in 'Debug', 'Release') {
+            cmake --build build/clang --config $config --parallel
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ctest --test-dir build/clang -C $config --output-on-failure --no-tests=error
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
