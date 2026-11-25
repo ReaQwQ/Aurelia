@@ -32,8 +32,9 @@ jobs:
         shell: pwsh
         run: |
           $cpm = "$PWD/build/CPM.cmake"
+          $repository = ([uri]$PWD.Path).AbsoluteUri
           Invoke-WebRequest https://github.com/cpm-cmake/CPM.cmake/releases/download/v0.43.2/CPM.cmake -OutFile $cpm
-          cmake -S tests/Embedding -B build/integration/cpm -DAURELIA_CONSUMER_MODE=cpm "-DCPM_FILE=$cpm" "-DAURELIA_GIT_REPOSITORY=$PWD" "-DAURELIA_GIT_TAG=$env:GITHUB_SHA"
+          cmake -S tests/Embedding -B build/integration/cpm -DAURELIA_CONSUMER_MODE=cpm "-DCPM_FILE=$cpm" "-DAURELIA_GIT_REPOSITORY=$repository" "-DAURELIA_GIT_TAG=$env:GITHUB_SHA"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build/integration/cpm --config Release --parallel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
