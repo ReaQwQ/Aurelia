@@ -101,6 +101,55 @@ void setIO() {
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
 }
 
+void benchmarkWorkspace() {
+    using namespace aurelia;
+    for (const bool docked : {false,true}) {
+        if (docked && !Context::supportedWorkspaceFeatures().docking) continue;
+        for (const int count : {1,4,16}) {
+            if (docked && count != 4) continue;
+            Context ui;
+            ui.initialize();
+            ui.setWorkspaceFeatures({docked,false});
+            ImGui::SetCurrentContext(ui.imguiContext());
+            setIO();
+            std::array<std::array<char,32>,16> titles{};
+            std::array<DockPlacement,4> placements{};
+            constexpr std::array splits{
+                DockSplit{0,DockDirection::Left,0.5f},DockSplit{1,DockDirection::Up,0.5f},
+                DockSplit{2,DockDirection::Up,0.5f}
+            };
+            for (int i=0; i<count; ++i) {
+                std::snprintf(titles[i].data(),titles[i].size(),"Panel %d",i+1);
+                if (i < 4) placements[i] = {titles[i].data(),std::size_t(i+3)};
+            }
+            const auto windows = [&] {
+                for (int i=0; i<count; ++i) {
+                    const ImVec2 position{float(8+320*(i%4)),float(8+176*(i/4))};
+                    ui.appWindow(titles[i].data(),{.position=position,.size={304,160}},[&] {
+                        ui.button("Apply");
+                        ui.scrollArea("Rows",[&] {
+                            ImGuiListClipper clipper;
+                            clipper.Begin(10000);
+                            while (clipper.Step())
+                                for (int line=clipper.DisplayStart; line<clipper.DisplayEnd; ++line)
+                                    ImGui::Text("Asset %05d",line);
+                        });
+                    });
+                }
+            };
+            const auto name = docked ? std::string("workspace_docked_4") :
+                "workspace_floating_"+std::to_string(count);
+            measure(name.c_str(),1200,[&](int) {
+                ui.renderFrame([] {},[&](Context&) {
+                    if (docked) ui.dockSpace("Workspace",{.splits=splits,.windows=placements},windows);
+                    else windows();
+                },[](ImDrawData&) {});
+            },1,180);
+            ui.shutdown();
+        }
+    }
+}
+
 volatile float result;
 
 #ifdef AURELIA_BENCH_SVG
@@ -581,6 +630,12 @@ int main(int argc, char** argv) {
     std::fputs("allocation_counters=disabled\n",stderr);
 #endif
     std::puts("scenario,mean_us,median_us,p95_us,p99_us,allocations,bytes,samples,batch,warmup,stddev_us,timed_seconds,p90_us,min_us,max_us");
+    if (argc == 2 && std::string_view(argv[1]) == "--workspace") {
+        ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
+        benchmarkWorkspace();
+        printWorkingSet();
+        return 0;
+    }
 #ifdef AURELIA_BENCH_SVG
     if (argc == 2 && (std::string_view(argv[1]) == "--svg" || std::string_view(argv[1]) == "--svg-warp")) {
         ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);

@@ -16,9 +16,15 @@ jobs:
         config: [Debug, Release]
     steps:
       - uses: actions/checkout@v4
-      - uses: taiki-e/install-action@just
       - name: Build + unit tests + headless smoke
-        run: just --set config ${{ matrix.config }} --set build_dir build/qa/${{ matrix.config }} qa
+        shell: pwsh
+        run: |
+          $config = "${{ matrix.config }}"
+          cmake -S . -B "build/qa/$config" "-DCMAKE_BUILD_TYPE=$config"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build "build/qa/$config" --config $config --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir "build/qa/$config" -C $config --output-on-failure --no-tests=error
       - name: Check external ImGui with FetchContent
         shell: pwsh
         run: |

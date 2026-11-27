@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Aurelia VERSION 0.2.0 LANGUAGES CXX)
+project(Aurelia VERSION 0.3.0 LANGUAGES CXX)
 
 set(AURELIA_IMGUI_DIR "" CACHE PATH "Optional path to a Dear ImGui v1.92.9b checkout")
 set(AURELIA_IMGUI_TARGET "" CACHE STRING "Existing Dear ImGui v1.92.9b target")
@@ -17,6 +17,7 @@ option(AURELIA_BUILD_EXAMPLE "Build the Win32 + D3D11 example" ${AURELIA_EXAMPLE
 option(AURELIA_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(AURELIA_ENABLE_SVG "Build optional SVG support" OFF)
 option(AURELIA_ENABLE_GPU_SMOKE "Include native D3D11 startup smoke test (Windows only)" OFF)
+option(AURELIA_IMGUI_DOCKING "Use Dear ImGui v1.92.9b-docking (also supports multi-viewports)" OFF)
 
 if(CMAKE_CONFIGURATION_TYPES AND CMAKE_BUILD_TYPE)
     message(STATUS "Multi-config generator ignores CMAKE_BUILD_TYPE; use --config when building/testing")
@@ -44,9 +45,13 @@ else()
         set(AURELIA_IMGUI_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui")
     else()
         include(FetchContent)
+        set(AURELIA_IMGUI_TAG v1.92.9b)
+        if(AURELIA_IMGUI_DOCKING)
+            set(AURELIA_IMGUI_TAG v1.92.9b-docking)
+        endif()
         FetchContent_Declare(aurelia_imgui_source
             GIT_REPOSITORY https://github.com/ocornut/imgui.git
-            GIT_TAG v1.92.9b
+            GIT_TAG ${AURELIA_IMGUI_TAG}
             GIT_SHALLOW TRUE
         )
         FetchContent_MakeAvailable(aurelia_imgui_source)
@@ -100,6 +105,7 @@ add_library(aurelia STATIC
     src/Animation/search_reveal.cpp
     src/Animation/popup_motion.cpp
     src/Scroll/scrollbar.cpp
+    src/Scroll/scroll_area.cpp
     src/Style/ui_mode.cpp
     src/Notifications/toast.cpp
     src/Fonts/font.cpp
@@ -107,11 +113,13 @@ add_library(aurelia STATIC
     src/Layout/flex_grid.cpp
     src/Layout/layout_tree.cpp
     src/Window/window.cpp
+    src/Window/workspace.cpp
     src/Draw/draw.cpp
     src/Render/renderer.cpp
 )
 add_library(Aurelia::Aurelia ALIAS aurelia)
 target_compile_features(aurelia PUBLIC cxx_std_20)
+target_compile_definitions(aurelia PRIVATE AURELIA_IMGUI_DOCKING=$<BOOL:${AURELIA_IMGUI_DOCKING}>)
 aurelia_public_headers(aurelia)
 add_library(aurelia::aurelia ALIAS aurelia)
 add_library(aurelia::effects_plan ALIAS aurelia_effects_plan)
@@ -348,6 +356,10 @@ if(AURELIA_BUILD_TESTS)
     target_link_libraries(aurelia_pipeline_tests PRIVATE aurelia::aurelia)
     add_test(NAME aurelia_pipeline_tests COMMAND aurelia_pipeline_tests)
     set_tests_properties(aurelia_pipeline_tests PROPERTIES TIMEOUT 20)
+    add_executable(aurelia_workspace_tests tests/Window/workspace_tests.cpp)
+    target_link_libraries(aurelia_workspace_tests PRIVATE aurelia::aurelia)
+    add_test(NAME aurelia_workspace_tests COMMAND aurelia_workspace_tests)
+    set_tests_properties(aurelia_workspace_tests PROPERTIES TIMEOUT 20)
 
     get_property(AURELIA_TEST_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(target IN LISTS AURELIA_TEST_TARGETS)

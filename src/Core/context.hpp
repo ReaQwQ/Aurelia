@@ -165,6 +165,8 @@ public:
         WindowScope(const WindowScope&) = delete;
         WindowScope& operator=(const WindowScope&) = delete;
     private:
+        friend class AureliaContext;
+        WindowScope(AureliaContext&, const AppWindowOptions&, const char*);
         AureliaContext& context_;
         std::weak_ptr<void> lifetime_;
         std::uint64_t frame_;
@@ -183,6 +185,8 @@ public:
         PanelScope(const PanelScope&) = delete;
         PanelScope& operator=(const PanelScope&) = delete;
     private:
+        friend class AureliaContext;
+        PanelScope(AureliaContext&, const ScrollAreaOptions&, const char*);
         AureliaContext& context_;
         std::weak_ptr<void> lifetime_;
         std::uint64_t frame_;
@@ -196,10 +200,58 @@ public:
     [[nodiscard]] WindowScope window(const char* id, const WindowOptions& options) {
         return WindowScope(*this,id,options);
     }
-    [[nodiscard]] WindowScope window(const char* id) { return window(id,WindowOptions{.size={480,320}}); }
+    [[nodiscard]] WindowScope window(const char* id) {
+        if (dockSpaceOpen_) return appWindow(id);
+        return window(id,WindowOptions{.size={480,320}});
+    }
+    [[nodiscard]] WindowScope appWindow(const char* title, const AppWindowOptions& options = {}) {
+        return WindowScope(*this,options,title);
+    }
+    template<class Options> requires std::same_as<std::remove_cvref_t<Options>,AppWindowOptions>
+    [[nodiscard]] WindowScope window(const char* title, Options&& options) {
+        return appWindow(title,options);
+    }
     [[nodiscard]] PanelScope panel(const char* id, ImVec2 size = {}, ScrollbarOptions scrollbar = {}) {
         return PanelScope(*this,id,size,scrollbar);
     }
+    [[nodiscard]] PanelScope scrollArea(const char* id, const ScrollAreaOptions& options = {}) {
+        return PanelScope(*this,options,id);
+    }
+
+    class [[nodiscard]] DockSpaceScope {
+    public:
+        ~DockSpaceScope() noexcept;
+        DockSpaceScope(const DockSpaceScope&) = delete;
+        DockSpaceScope& operator=(const DockSpaceScope&) = delete;
+        explicit operator bool() const noexcept { return enabled_; }
+    private:
+        friend class AureliaContext;
+        DockSpaceScope(AureliaContext&, const char*, const DockSpaceOptions&);
+        AureliaContext& context_;
+        std::weak_ptr<void> lifetime_;
+        std::uint64_t frame_;
+        bool enabled_;
+    };
+    [[nodiscard]] DockSpaceScope dockSpace(const char* id, const DockSpaceOptions& options = {}) {
+        return DockSpaceScope(*this,id,options);
+    }
+
+    // Set features on an idle owned context. Hosts configure borrowed ImGui contexts.
+    [[nodiscard]] static WorkspaceFeatures supportedWorkspaceFeatures() noexcept;
+    [[nodiscard]] WorkspaceFeatures workspaceFeatures() const noexcept;
+    void setWorkspaceFeatures(WorkspaceFeatures features);
+    [[nodiscard]] WorkspaceLayout saveWorkspaceLayout() const;
+    void restoreWorkspaceLayout(const WorkspaceLayout& layout);
+    void setWindowVisible(std::string_view stableId, bool visible);
+    [[nodiscard]] bool windowVisible(std::string_view stableId) const;
+
+    // Call inside a scroll area. Position and alignment use content units and [0,1].
+    [[nodiscard]] ScrollState scrollState() const;
+    void scrollToPosition(ImVec2 position, bool smooth = true);
+    void scrollToTop(bool smooth = true);
+    void scrollToBottom(bool smooth = true);
+    // Uses the last submitted item in this scroll area (native or Aurelia).
+    void scrollToItem(float alignment = 0.5f);
 
     template<std::invocable F> void frame(F&& body) {
         auto scope = frame();
@@ -218,10 +270,34 @@ public:
         std::invoke(std::forward<Submit>(submit), managed.finish());
     }
     template<std::invocable F> void window(const char* name,F&& body) {
-        window(name,WindowOptions{.size={480,320}},std::forward<F>(body));
+        if (auto scope = window(name); scope) std::invoke(std::forward<F>(body));
     }
     template<std::invocable F> void window(const char* name, const WindowOptions& options, F&& body) {
         if (auto scope = window(name,options); scope) std::invoke(std::forward<F>(body));
+    }
+    template<std::invocable F> void appWindow(const char* title, const AppWindowOptions& options, F&& body) {
+        if (auto scope = appWindow(title,options); scope) std::invoke(std::forward<F>(body));
+    }
+    template<std::invocable F> void appWindow(const char* title, F&& body) {
+        appWindow(title,{},std::forward<F>(body));
+    }
+    template<class Options, std::invocable F>
+        requires std::same_as<std::remove_cvref_t<Options>,AppWindowOptions>
+    void window(const char* title, Options&& options, F&& body) {
+        appWindow(title,options,std::forward<F>(body));
+    }
+    template<std::invocable F> void dockSpace(const char* name, const DockSpaceOptions& options, F&& body) {
+        auto scope = dockSpace(name,options);
+        std::invoke(std::forward<F>(body));
+    }
+    template<std::invocable F> void dockSpace(const char* name, F&& body) {
+        dockSpace(name,{},std::forward<F>(body));
+    }
+    template<std::invocable F> void scrollArea(const char* name, const ScrollAreaOptions& options, F&& body) {
+        if (auto scope = scrollArea(name,options); scope) std::invoke(std::forward<F>(body));
+    }
+    template<std::invocable F> void scrollArea(const char* name, F&& body) {
+        scrollArea(name,{},std::forward<F>(body));
     }
     template<std::invocable F> void panel(const char* name, ImVec2 size, ScrollbarOptions bars, F&& body) {
         if (auto scope = panel(name,size,bars); scope) {
@@ -256,6 +332,7 @@ public:
     [[nodiscard]] Scope style(StyleOptions options);
     [[nodiscard]] Scope font(FontRole role);
     [[nodiscard]] Scope clip(Rect bounds, bool input = true);
+    [[nodiscard]] Scope dragRegion(std::string_view id);
     [[nodiscard]] Scope row(FlowOptions options = {});
     [[nodiscard]] Scope column(FlowOptions options = {});
     [[nodiscard]] Scope grid(SlotGridOptions options);
@@ -279,6 +356,10 @@ public:
     }
     template<std::invocable F> void clip(Rect bounds,F&& body) {
         auto scope = clip(bounds); std::invoke(std::forward<F>(body));
+    }
+    template<std::invocable F> void dragRegion(std::string_view id, F&& body) {
+        auto scope = dragRegion(id);
+        std::invoke(std::forward<F>(body));
     }
     template<std::invocable F> void row(FlowOptions options,std::initializer_list<Size> columns,F&& body) {
         options.columns = std::span<const Size>(columns);
@@ -385,6 +466,11 @@ public:
         return enumSelect(label, selected,
                           std::span<const char* const>{items.begin(),items.size()}, disabled);
     }
+    // RGBA channels are finite and normalized. The application owns the color.
+    Response colorPicker(const char* label, ImVec4& rgba, ColorPickerOptions options = {});
+    // Open from a widget response. The callback runs in a themed popup with its own layout.
+    bool popup(WidgetID trigger, bool open, const std::function<void()>& body,
+               ImVec2 size = {360, 360}, float motionSeconds = 0.16f);
     Response keybind(const char* label, ImGuiKey* key, KeybindOptions options);
     Response keybind(const char* label, ImGuiKey* key, bool disabled = false) {
         KeybindOptions o{}; o.disabled = disabled; return keybind(label,key,o);
@@ -524,12 +610,23 @@ private:
     void requirePanel();
     void prepareItem();
     [[nodiscard]] bool inputDiffersFromOriginal(std::string_view value) const;
-    enum class ScopeKind { Id, Disabled, Style, Font, Clip, DrawClip, Flow, Slots, Cell };
+    enum class ScopeKind { Id, Disabled, Style, Font, Clip, DrawClip, Flow, Slots, Cell, DragRegion };
     struct ScopeState;
     struct ScopedState;
     ScopeState& openScope(ScopeKind kind,std::string_view key = {});
     void finishScope(std::uint64_t serial) noexcept;
     void unwindWindowScopes() noexcept;
+    void finishDragRegion() noexcept;
+    [[nodiscard]] bool beginAppWindow(const char*, const AppWindowOptions&);
+    [[nodiscard]] ImGuiMouseCursor resizeTopCorner(ImGuiID, ImVec2 minimum, ImVec2 maximum);
+    [[nodiscard]] bool beginDockSpace(const char*, const DockSpaceOptions&);
+    [[nodiscard]] bool beginScrollArea(const char*, const ScrollAreaOptions&);
+    void routeScrollWheel();
+    [[nodiscard]] ImVec2 prepareScroll(ImGuiID, bool horizontal, bool vertical, bool smooth);
+    void updateScroll(ImGuiID, ImGuiWindow*, ImVec2 next, bool horizontal, bool vertical, float step);
+    void pushScrollbarStyle(float width) const;
+    static void popScrollbarStyle();
+    void requireIdleContext() const;
     [[nodiscard]] Scope flow(FlowOptions options, bool horizontal);
     ImVec2 textMetrics(std::string_view,FontRole,float,bool,float width = 0) const;
     [[nodiscard]] ImVec2 buttonMetrics(std::string_view, ButtonOptions, float leadingWidth = 0) const;
@@ -541,6 +638,10 @@ private:
     std::unique_ptr<ScopedState> scoped_;
     std::optional<FontRole> scopedFont_;
     bool rootLayout_ = false;
+    bool autoWindowWidth_ = false;
+    float autoWindowWidthLimit_ = 0;
+    bool appWindowFont_ = false;
+    bool appWindowMovable_ = false;
     unsigned slotSequence_ = 0;
     template<class Data>
     void paint(const std::function<void(PaintContext&,const Data&)>& renderer,
@@ -565,6 +666,17 @@ private:
     std::uint64_t scopeSerial_ = 0, windowSerial_ = 0;
     struct WindowDragState { ImVec2 position{}; ImVec2 size{}; bool dragging = false; std::uint64_t lastSeen = 0; };
     std::unordered_map<std::string, WindowDragState> windowDragStates_{};
+    std::unordered_map<ImGuiID,bool> windowVisibility_;
+    std::unordered_map<ImGuiID,unsigned> windowGeometryOptOut_;
+    std::string windowLabel_;
+    struct CornerResize {
+        ImGuiID window = 0, grip = 0;
+        ImVec2 position{}, size{}, mouse{};
+        bool left = false;
+    };
+    CornerResize cornerResize_;
+    bool dockSpaceOpen_ = false;
+    ImGuiID dockRegion_ = 0;
     struct PanelScrollState {
         float target = 0.0f;
         float opacity = 0.0f;
@@ -573,7 +685,23 @@ private:
         bool dragging = false;
         std::uint64_t lastSeen = 0;
     };
-    struct PanelScrollFrame { ImGuiID id = 0; ScrollbarOptions options{}; bool visible = false; std::uint64_t serial = 0; ImGuiWindow* owner = nullptr; };
+    struct PanelScrollFrame {
+        ImGuiID id = 0;
+        ScrollbarOptions options{};
+        bool visible = false;
+        std::uint64_t serial = 0;
+        ImGuiWindow* owner = nullptr;
+        bool scrollArea = false;
+    };
+    struct ScrollAreaState {
+        ImGuiWindow* owner = nullptr;
+        ImVec2 target{}, precise{};
+        bool horizontal = false, vertical = true;
+        float step = 0;
+        std::uint64_t lastSeen = 0;
+    };
+    [[nodiscard]] const ScrollAreaState& currentScrollArea() const;
+    std::unordered_map<ImGuiID,ScrollAreaState> scrollAreas_;
     std::unordered_map<ImGuiID, PanelScrollState> panelScrollStates_{};
     std::vector<PanelScrollFrame> panelScrollFrames_{};
     struct ItemSnapshot;
@@ -600,6 +728,10 @@ private:
     bool painting_ = false;
     AnimationStore animations_{};
     popup::MotionStore popupMotions_{};
+    ImGuiID colorHueOwner_ = 0;
+    float colorHue_ = 0;
+    std::string colorHex_;
+    bool colorHexActive_ = false;
     ToastManager notifications_{};
 };
 

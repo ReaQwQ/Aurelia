@@ -10,6 +10,7 @@ CMake 3.21 or later is required. Use the same Dear ImGui revision, compiler ABI,
 | --- | --- |
 | `AURELIA_IMGUI_TARGET` | Name of an existing target that provides Dear ImGui headers, compile definitions and link symbols. |
 | `AURELIA_IMGUI_DIR` | Path to a v1.92.9b checkout. With a host target it only supplies backend sources for the optional demo. |
+| `AURELIA_IMGUI_DOCKING` | Enables the DockSpace and multi-viewport APIs. Fetches `v1.92.9b-docking` for bundled builds. Defaults to OFF. |
 | `AURELIA_BUILD_EXAMPLE` | Win32/D3D11 demo. |
 | `AURELIA_BUILD_TESTS` | Unit, lifecycle, embedding and platform-appropriate integration tests. |
 | `AURELIA_ENABLE_D3D11_EFFECTS` | Enables the separate `aurelia::effects_d3d11` target on Windows. |
@@ -20,15 +21,20 @@ Tests default to ON in a top-level build. D3D11 effects default to ON in a top-l
 
 ### Local development
 
-`just qa` builds and tests Debug in `build/debug`. Use `just --set config Release qa` for `build/release`, or `just qa-all` for both. The equivalent CMake commands for Debug are below. Use `Release` and `build/release` for Release.
+The checked-in Ninja presets require CMake 3.21 or newer. On Windows, run them from a Visual Studio Developer PowerShell configured for your target architecture. On Linux, use a shell with a C++20 compiler and Ninja on PATH.
 
-```sh
-cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/debug --config Debug --parallel
-ctest --test-dir build/debug -C Debug --output-on-failure --no-tests=error
-```
+| Command | Purpose |
+| --- | --- |
+| `just` or `just release` | Configure and build Release |
+| `just debug` | Configure and build Debug |
+| `just test` | Build Debug and run CTest |
+| `just docking` / `just test-docking` | Build or test Debug with docking enabled |
+| `just demo` / `just run-demo` | Build or run the Windows Docking demo |
+| `just clean` | Remove the generated `build/presets` tree |
 
-Use separate trees under `build/` for other generators, compilers, and checks. Place durable measurement and validation outputs under `artifacts/`, which is ignored by Git.
+Without just, use `cmake --preset debug`, `cmake --build --preset debug`, and `ctest --preset debug`. Use `docking` in place of `debug` for the docking branch. For example, enable SVG with `cmake --preset release -DAURELIA_ENABLE_SVG=ON`. Disable D3D11 effects with `-DAURELIA_ENABLE_D3D11_EFFECTS=OFF` in a Windows core build.
+
+Keep machine-specific paths and compilers in an ignored `CMakeUserPresets.json`. A user preset can inherit `debug` and override `binaryDir`, the compiler, a toolchain file, or dependency source paths. Use a separate binary directory for each ImGui variant.
 
 ### Existing CMake application
 
@@ -39,22 +45,30 @@ add_subdirectory(external/Aurelia)
 target_link_libraries(my_app PRIVATE aurelia::aurelia)
 ```
 
-FetchContent and CPM use the same target and options. For source archives or local clones, use:
+FetchContent and CPM use the same target and options. To use the published release with FetchContent:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(Aurelia SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/Aurelia")
+FetchContent_Declare(Aurelia
+    GIT_REPOSITORY https://github.com/ReaQwQ/Aurelia.git
+    GIT_TAG v0.3.0)
 FetchContent_MakeAvailable(Aurelia)
 target_link_libraries(my_app PRIVATE aurelia::aurelia)
 ```
 
 ```cmake
 include(cmake/CPM.cmake)
-CPMAddPackage(NAME Aurelia SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/Aurelia")
+CPMAddPackage(NAME Aurelia VERSION 0.3.0 GITHUB_REPOSITORY ReaQwQ/Aurelia GIT_TAG v0.3.0)
 target_link_libraries(my_app PRIVATE aurelia::aurelia)
 ```
 
-With a Git distribution, use the Aurelia repository and pin a revision via `GIT_REPOSITORY` and `GIT_TAG` in place of `SOURCE_DIR`. The [embedding fixture](tests/Embedding) exercises these entry points with a local checkout.
+For local development, use `SOURCE_DIR` with a local checkout. The [embedding fixture](../tests/Embedding) exercises these entry points.
+
+Pass `OPTIONS "AURELIA_IMGUI_DOCKING ON"` to CPM, or set the CMake option before adding Aurelia. With this option, a supplied `AURELIA_IMGUI_DIR` or `AURELIA_IMGUI_TARGET` must provide headers and binaries from `v1.92.9b-docking`. Compile the host, all backend sources and dependent modules against the same ImGui variant. Switch variants in a clean build tree.
+
+Set `ui.setWorkspaceFeatures({.docking=true})` after initializing an owned context and before starting its frame. For a borrowed context, set `ImGuiConfigFlags_DockingEnable` in the host before `ImGui::NewFrame()`. For edge and corner resizing, the host should provide mouse cursor support and keep `ConfigWindowsResizeFromEdges` enabled. A host can also set `ConfigWindowsMoveFromTitleBarOnly` to restrict ordinary window moves to the title bar.
+
+Multi-viewport support is an independent runtime choice. Enable `.multiViewport` on an owned context, or `ImGuiConfigFlags_ViewportsEnable` in a borrowed host, after selecting compatible platform and renderer backends. Submit the main draw data first, then call `ImGui::UpdatePlatformWindows()` and `ImGui::RenderPlatformWindowsDefault()` in the host. Restore any backend state your renderer requires. Leave multi-viewport support disabled for in-game UIs that keep all floating windows inside the main application viewport. `AppWindowOptions::mainViewportOnly` requests the main viewport for individual windows when the host enables multi-viewport support.
 
 ### Installed package
 
@@ -67,7 +81,7 @@ cmake --install build/package --config Release --prefix build/stage
 Point `CMAKE_PREFIX_PATH` at the install prefix and link:
 
 ```cmake
-find_package(Aurelia CONFIG REQUIRED)
+find_package(Aurelia 0.3 CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE aurelia::aurelia)
 ```
 

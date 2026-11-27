@@ -373,6 +373,27 @@ void window(PaintContext& ctx, const WindowPaintData& data) {
     }
 }
 
+void colorPicker(PaintContext& ctx, const ColorPickerPaintData& data) {
+    auto& draw = ctx.drawList;
+    const auto& colors = ctx.theme.colors;
+    const auto& field = data.field;
+    const Rect label{data.bounds.min,{field.min.x - 4*ctx.scale,data.bounds.max.y}};
+    drawText(ctx,data.label,label,data.disabled ? colors.disabled : colors.text,
+             FontRole::Label,fontSize(ctx,FontRole::Label),false);
+    const float rounding = detail::controlRounding(ctx.theme,data.appearance)*ctx.scale;
+    const ImU32 surface = data.appearance.surface ? data.appearance.surface :
+                         data.interaction.hovered ? colors.buttonHovered : colors.button;
+    draw.AddRectFilled(field.min,field.max,ImGui::GetColorU32(surface),rounding);
+    const ImVec2 inset{5*ctx.scale,4*ctx.scale};
+    auto color = data.color;
+    if (data.disabled) color.w *= 0.45f;
+    detail::colorSwatch(draw,{{field.min.x+inset.x,field.min.y+inset.y},
+                             {field.max.x-inset.x,field.max.y-inset.y}},color,ctx.theme,ctx.scale);
+    const ImU32 border = data.interaction.focused || data.open ? colors.focus :
+                        data.appearance.border ? data.appearance.border : colors.border;
+    draw.AddRect(field.min,field.max,ImGui::GetColorU32(border),rounding);
+}
+
 void text(PaintContext& ctx, const TextPaintData& data) {
     const bool important = data.role != FontRole::Small;
     drawText(ctx,data.value,data.bounds,
@@ -382,7 +403,7 @@ void text(PaintContext& ctx, const TextPaintData& data) {
 } // namespace
 
 RendererRegistry makeDefaultRenderers() {
-    return RendererRegistry{button,toggle,panel,text,selection,window,controlLabel,slider,range,keybind,enumSelect};
+    return RendererRegistry{button,toggle,panel,text,selection,window,controlLabel,slider,range,keybind,enumSelect,colorPicker};
 }
 
 namespace detail {

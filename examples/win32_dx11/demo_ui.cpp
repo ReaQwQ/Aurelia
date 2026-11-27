@@ -1,12 +1,13 @@
 #include "demo_ui.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <span>
 
 namespace {
-constexpr std::array<const char*,11> galleryPages{
+constexpr std::array<const char*,12> galleryPages{
     "Overview", "Components", "Layout", "Animation", "Themes", "Typography",
-    "Icons", "Effects", "Notifications", "Complex UI Examples", "Performance & Debug"
+    "Icons", "Effects", "Notifications", "Complex UI Examples", "Performance & Debug", "Docking Workspace"
 };
 constexpr std::array<const char*,4> themeNames{"Modern Dark","Modern Light","Minimal","Glass"};
 
@@ -144,6 +145,7 @@ void DemoUI::drawDetails(aurelia::AureliaContext& ui) {
     ui.text(pages[static_cast<std::size_t>(model_.page())],FontRole::Heading);
     ui.text("INTERACTIVE CONTROLS",FontRole::Small);
     if (matches("Preset name")) ui.textInput("Preset name",&presetName_,textOptions_);
+    if (matches("Color picker")) ui.colorPicker("Color picker",previewColor_);
     if (matches("Brightness")) ui.slider("Brightness",&brightness_,0.0f,1.0f,sliderOptions_);
     if (matches("Depth range")) ui.rangeSlider("Depth range",&depthNear_,&depthFar_,0.0f,100.0f,rangeOptions_);
     static constexpr std::array<const char*,4> qualityOptions{"Low","Medium","High","Ultra"};
@@ -423,6 +425,8 @@ void DemoUI::drawGalleryPage(aurelia::AureliaContext& ui) {
         }
         if (ui.button("Open confirmation") || captureOverlay_ == 2)
             ImGui::OpenPopup("Confirm changes");
+        ui.colorPicker("Color picker",previewColor_);
+        ui.colorPicker("Color picker",previewColor_);
         const bool popupRequested = ui.button("Open popup") || captureOverlay_ == 1;
         if (popupRequested) ImGui::OpenPopup("Available actions");
         if (ImGui::IsPopupOpen("Available actions")) {
@@ -589,11 +593,133 @@ void DemoUI::drawGalleryPage(aurelia::AureliaContext& ui) {
     }
 }
 
+void DemoUI::updateWorkspace(aurelia::AureliaContext& ui) {
+    if (std::exchange(saveWorkspace_,false)) savedWorkspace_ = ui.saveWorkspaceLayout();
+    if (std::exchange(restoreWorkspace_,false) && savedWorkspace_)
+        ui.restoreWorkspaceLayout(*savedWorkspace_);
+}
+
+void DemoUI::drawWorkspace(aurelia::AureliaContext& ui) {
+    constexpr const char* explorer = "demo-explorer";
+    constexpr const char* preview = "demo-preview";
+    constexpr const char* properties = "demo-properties";
+    constexpr const char* console = "demo-console";
+    constexpr std::array splits{
+        DockSplit{0,DockDirection::Left,0.23f},
+        DockSplit{2,DockDirection::Down,0.32f}
+    };
+    const std::array placements{
+        DockPlacement{explorer,1},DockPlacement{preview,6},
+        DockPlacement{properties,6},DockPlacement{console,5}
+    };
+
+    const auto work = ImGui::GetMainViewport()->WorkSize;
+    const float width = work.x/ui.scale(), height = work.y/ui.scale();
+    const bool mainViewportOnly = !ui.workspaceFeatures().multiViewport;
+    if (width < 10 || height < 74) return;
+    GalleryColors colors(ui.theme().colors);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->WorkPos);
+    ui.appWindow("Workspace controls",{.id="demo-workspace-controls",
+        .fixedSize=ImVec2{width,56},.movable=false,.dockable=false,.collapsible=false,
+        .titleBar=false,.scroll=false,.mainViewportOnly=true},[&] {
+        if (ImGui::Button("Gallery")) page_ = 0;
+        ImGui::SameLine();
+        if (ImGui::Button("Save layout")) saveWorkspace_ = true;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!savedWorkspace_);
+        if (ImGui::Button("Restore layout")) restoreWorkspace_ = true;
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!ui.workspaceFeatures().docking);
+        if (ImGui::Button("Reset docking")) {
+            resetWorkspace_ = true;
+            for (const auto& panel : placements) ui.setWindowVisible(panel.windowId,true);
+        }
+        ImGui::EndDisabled();
+        for (const auto& panel : placements) {
+            if (ui.windowVisible(panel.windowId)) continue;
+            ImGui::SameLine();
+            ImGui::PushID(panel.windowId.data());
+            if (ImGui::Button(panel.windowId.data()+5)) ui.setWindowVisible(panel.windowId,true);
+            ImGui::PopID();
+        }
+    });
+
+    ui.dockSpace("demo-workspace",{
+        .bounds=Rect{{0,56},{width,height}},.splits=splits,.windows=placements,
+        .restrictWindows=true,.reset=std::exchange(resetWorkspace_,false)
+    },[&] {
+        ui.appWindow("Explorer",{.id=explorer,.position=ImVec2{12,68},
+            .size={width*.22f,height*.85f},.minSize={145,150},.closable=true,
+            .mainViewportOnly=mainViewportOnly},[&] {
+            ui.heading("Project files");
+            ui.scrollArea("Files",[&] {
+                for (const auto* file : {"Scenes","Materials","Textures","Scripts","Shaders","Build settings"})
+                    ui.selectionRow(file,std::string_view(file) == "Scenes");
+            });
+        });
+        ui.appWindow("Preview",{.id=preview,.position=ImVec2{width*.24f,68},
+            .size={width*.48f,height*.49f},.minSize={230,170},.closable=true,
+            .mainViewportOnly=mainViewportOnly},[&] {
+            constexpr const char* modes[] = {"Scene", "Wireframe", "Lighting"};
+            ImGui::Combo("Display mode",&previewMode_,modes,3);
+            ui.scrollArea("Preview document",[&] {
+                ui.heading("Scene preview");
+                ui.caption("Scroll over the asset list to continue into this panel.");
+                ui.scrollArea("Assets",{.size={0,128},.contentSize={540,0},
+                    .horizontal=true},[&] {
+                    for (int i = 0; i < 28; ++i) {
+                        char label[64];
+                        std::snprintf(label,sizeof(label),"Asset %02d  /  environment mesh",i+1);
+                        ui.text(label);
+                    }
+                });
+                for (const auto* label : {"Lighting","Camera","Environment","Render targets",
+                                          "Material overrides","Post-processing","Output settings"}) {
+                    ui.sectionHeader(label);
+                    ui.spacer(32);
+                }
+            });
+        });
+        ui.appWindow("Properties",{.id=properties,.position=ImVec2{width*.73f,68},
+            .size={width*.26f,height*.55f},.minSize={170,160},.closable=true,
+            .mainViewportOnly=mainViewportOnly},[&] {
+            ui.heading("Scene settings");
+            ui.row({}, {Size::fill(),Size::fill()},[&] {
+                ui.cell(0,[&] { ui.button("Apply"); });
+                ui.cell(1,[&] { ui.button("Reset"); });
+            });
+            ui.slider("Exposure",&previewLevel_,0,1);
+            ui.checkbox("Show grid",checkbox_);
+        });
+        ui.appWindow("Console",{.id=console,.position=ImVec2{width*.24f,height*.61f},
+            .size={width*.74f,height*.36f},.minSize={250,145},.closable=true,
+            .mainViewportOnly=mainViewportOnly},[&] {
+            const bool top = ImGui::Button("Top");
+            ImGui::SameLine();
+            const bool bottom = ImGui::Button("Bottom");
+            ui.scrollArea("Log",[&] {
+                if (top) ui.scrollToTop();
+                if (bottom) ui.scrollToBottom();
+                ImGuiListClipper clipper;
+                clipper.Begin(10000);
+                while (clipper.Step())
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+                        ImGui::Text("%05d  [info]  Scene asset %d loaded",row+1,row%28+1);
+            });
+        });
+    });
+}
+
 void DemoUI::draw(aurelia::AureliaContext& ui, ImTextureID blurredBackdrop) {
     using namespace aurelia;
     const float dt=(std::clamp)(ImGui::GetIO().DeltaTime,0.0f,0.10f);
     transitionAge_=(std::min)(0.30f,transitionAge_+dt);
     configureTheme(ui);
+    if (gallery_ && page_ == static_cast<int>(galleryPages.size())-1) {
+        drawWorkspace(ui);
+        return;
+    }
     const ImVec2 screen=ImGui::GetIO().DisplaySize;
     const Rect viewport{{0,0},screen};
     const float width=(std::min)(1150.0f,screen.x*(gallery_ ? 0.94f : 0.84f));

@@ -56,6 +56,8 @@ struct Metrics {
     float rangeHeight = 58.0f;
     float controlLabelRatio = 0.42f;
     float borderWidth = 1.0f;
+    float splitterThickness = 3.0f;
+    float titleBarPadding = 4.0f;
 };
 
 struct Typography {

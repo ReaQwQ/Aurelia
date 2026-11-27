@@ -107,6 +107,17 @@ struct EnumPaintData {
     ControlAppearance appearance{};
     bool focused = false;
 };
+struct ColorPickerPaintData {
+    Rect bounds;
+    Rect field;
+    std::string_view label;
+    ImVec4 color;
+    InteractionState interaction{};
+    bool open = false;
+    bool disabled = false;
+    ControlAppearance appearance{};
+};
+
 struct KeybindPaintData {
     Rect bounds;
     std::string_view label;
@@ -171,6 +182,7 @@ struct RendererRegistry {
     RangeRenderer range;
     KeybindRenderer keybind;
     EnumRenderer enumSelect;
+    std::function<void(PaintContext&, const ColorPickerPaintData&)> colorPicker;
 };
 
 [[nodiscard]] RendererRegistry makeDefaultRenderers();

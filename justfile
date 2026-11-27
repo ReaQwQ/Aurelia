@@ -1,44 +1,48 @@
 set windows-shell := ["powershell.exe", "-NoProfile", "-Command"]
 
-config := env("AURELIA_CONFIG", "Debug")
-build_dir := env("AURELIA_BUILD_DIR", "build/" + lowercase(config))
-imgui_dir := env("AURELIA_IMGUI_DIR", "")
+default: release
 
-default:
-    @just --list
+release:
+    cmake --preset release
+    cmake --build --preset release --parallel
 
-# Configure with tests enabled; fetch pinned ImGui if not supplied or vendored.
-configure:
-    cmake -S . -B "{{build_dir}}" -DCMAKE_BUILD_TYPE="{{config}}" -DAURELIA_BUILD_TESTS=ON -DAURELIA_IMGUI_DIR="{{imgui_dir}}" -DAURELIA_ENABLE_GPU_SMOKE=OFF
+debug:
+    cmake --preset debug
+    cmake --build --preset debug --parallel
 
-build: configure
-    cmake --build "{{build_dir}}" --config "{{config}}" --parallel
+test: debug
+    ctest --preset debug
 
-# Focused unit tests.
-test: build
-    ctest --test-dir "{{build_dir}}" -C "{{config}}" --output-on-failure -E "^aurelia_(smoke|gpu_smoke)$"
+docking:
+    cmake --preset docking
+    cmake --build --preset docking --parallel
 
-# Headless ImGui smoke (no native window/GPU required).
-smoke: build
-    ctest --test-dir "{{build_dir}}" -C "{{config}}" --output-on-failure -R "^aurelia_(smoke|widget_tests|controls_tests|window_controls_tests)$"
+test-docking: docking
+    ctest --preset docking
 
-# Run the full CTest suite.
-qa: build
-    ctest --test-dir "{{build_dir}}" -C "{{config}}" --output-on-failure --no-tests=error
+demo:
+    cmake --preset demo
+    cmake --build --preset demo --parallel
 
-qa-all:
-    just --set config Debug --set build_dir build/debug qa
-    just --set config Release --set build_dir build/release qa
+run-demo *args: demo
+    ./build/presets/demo/aurelia_example.exe {{args}}
 
-# Opt-in Windows D3D11 initialization/render/present smoke; needs Windows + GPU.
-qa-gpu:
-    cmake -S . -B "{{build_dir}}" -DCMAKE_BUILD_TYPE="{{config}}" -DAURELIA_BUILD_TESTS=ON -DAURELIA_BUILD_EXAMPLE=ON -DAURELIA_ENABLE_GPU_SMOKE=ON -DAURELIA_IMGUI_DIR="{{imgui_dir}}"
-    cmake --build "{{build_dir}}" --config "{{config}}" --parallel
-    ctest --test-dir "{{build_dir}}" -C "{{config}}" --output-on-failure --no-tests=error
+qa: test
 
-# Launch the Win32 demo. On Visual Studio this uses the selected configuration.
-run: build
-    ./{{build_dir}}/{{config}}/aurelia_example.exe
+qa-all: test release
+    ctest --preset release
 
 clean:
-    cmake -E rm -rf "{{build_dir}}"
+    cmake -P cmake/CleanPresets.cmake
+
+build: debug
+
+smoke: debug
+    ctest --preset debug -R "^aurelia_(smoke|widget_tests|controls_tests|window_controls_tests)$"
+
+qa-gpu:
+    cmake --preset demo -B build/presets/qa-gpu -DAURELIA_BUILD_TESTS=ON -DAURELIA_ENABLE_GPU_SMOKE=ON
+    cmake --build build/presets/qa-gpu --parallel
+    ctest --test-dir build/presets/qa-gpu --output-on-failure --no-tests=error
+
+run *args: (run-demo args)

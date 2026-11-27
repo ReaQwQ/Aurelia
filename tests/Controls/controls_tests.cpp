@@ -16,7 +16,7 @@ template<class F> void duplicates(F&& run) {
     throw std::runtime_error("Duplicate control ID not rejected");
 }
 }
-int main() {
+int main() try {
     IMGUI_CHECKVERSION();
     auto* imgui=ImGui::CreateContext();
     {
@@ -100,7 +100,48 @@ int main() {
         require(key==ImGuiKey_K,"Keybind did not capture keyboard input");
         require(selected==1 && profile=="Preset","Unedited values mutated unexpectedly");
         require(bool(sliderBounds.width()>0 && keyBounds.width()>0),"Renderer callbacks missing");
+
+        Rect swatch{},alpha{};
+        ImVec4 color{0.25f,0.5f,0.75f,0.8f};
+        bool opened = false, changedColor = false;
+        const auto defaultPicker = ui.renderers().colorPicker;
+        RendererRegistry picker;
+        picker.colorPicker = [&](PaintContext& paint,const ColorPickerPaintData& data) {
+            swatch = data.field;
+            defaultPicker(paint,data);
+        };
+        picker.slider = [&](PaintContext& paint,const SliderPaintData& data) {
+            if (data.label == "Alpha") alpha = data.bounds;
+            defaultSlider(paint,data);
+        };
+        ui.overrideRenderers(picker);
+        for (int frame=0;frame<12;++frame) {
+            if (frame==1) io.AddMousePosEvent((swatch.min.x+swatch.max.x)/2,(swatch.min.y+swatch.max.y)/2);
+            if (frame==2) io.AddMouseButtonEvent(0,true);
+            if (frame==3) io.AddMouseButtonEvent(0,false);
+            if (frame==5) io.AddMousePosEvent(alpha.min.x+12,alpha.max.y-9);
+            if (frame==6) io.AddMouseButtonEvent(0,true);
+            if (frame==7) io.AddMouseButtonEvent(0,false);
+            if (frame==9) io.AddKeyEvent(ImGuiKey_Escape,true);
+            if (frame==10) io.AddKeyEvent(ImGuiKey_Escape,false);
+            ImGui::NewFrame();
+            ui.beginFrame();
+            Response response;
+            ui.window("Color controls",{.draggable=false,.size={540,620}},[&] {
+                response = ui.colorPicker("RGBA",color);
+            });
+            opened |= response.active;
+            changedColor |= response.changed;
+            if (frame == 11) require(!response.active,"Escape did not close the color picker");
+            ui.endFrame();
+            ImGui::Render();
+        }
+        require(opened && alpha.width()>0,"Color popup did not render its alpha control");
+        require(changedColor && color.w!=0.8f && color.x==0.25f,"Alpha changed RGB or was not editable");
     }
     ImGui::DestroyContext(imgui);
     std::cout << "Text, slider, range, enum, keybind integration passed\n";
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
 }

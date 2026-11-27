@@ -223,7 +223,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     const bool captureMode = has(L"--capture");
     const bool pipelineHud = has(L"--pipeline-hud");
     const int captureAt = static_cast<int>((std::clamp)(number(L"--frame=",45),1L,180L));
-    const int capturePage = static_cast<int>((std::clamp)(number(L"--page=",0),0L,10L));
+    const int capturePage = has(L"--workspace") ? 11 :
+        static_cast<int>((std::clamp)(number(L"--page=",0),0L,11L));
     const float uiScale = static_cast<float>((std::clamp)(number(L"--dpi=",100),80L,200L))/100.0f;
     const bool compact = has(L"--compact");
     int windowWidth = compact ? 860 : 1150;
@@ -325,6 +326,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     ImGui::StyleColorsDark();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    const auto workspace = ui.supportedWorkspaceFeatures();
+    ui.setWorkspaceFeatures({workspace.docking && !has(L"--no-docking"),
+                             workspace.multiViewport && has(L"--viewports")});
+#ifdef IMGUI_HAS_VIEWPORT
+    if (ui.workspaceFeatures().multiViewport && has(L"--no-auto-merge"))
+        ImGui::GetIO().ConfigViewportsNoAutoMerge = true;
+#endif
     ImGui::GetStyle().WindowPadding = {12, 12};
     ImGui::GetStyle().ItemSpacing = {8, 8};
     ImGui::GetStyle().WindowRounding = 0.0f;
@@ -406,6 +414,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
             }
             if (!mainRtv) createRenderTarget();
             if (!mainRtv) { Sleep(10); continue; }
+            demo.updateWorkspace(ui);
 
             if (demo.blurEnabled() != previousBlur) {
                 previousBlur = demo.blurEnabled();
@@ -504,6 +513,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 deviceContext->OMSetRenderTargets(1, &mainRtv, nullptr);
                 ImGui_ImplDX11_RenderDrawData(&data);
             });
+#ifdef IMGUI_HAS_VIEWPORT
+            if (ui.workspaceFeatures().multiViewport) {
+                ImGui::UpdatePlatformWindows();
+                ImGui::RenderPlatformWindowsDefault();
+            }
+#endif
 #ifdef AURELIA_EXAMPLE_SVG
             if (svgGallery) ui.svg().finishFrame();
 #endif

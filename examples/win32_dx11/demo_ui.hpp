@@ -8,6 +8,7 @@
 class DemoUI {
 public:
     void draw(aurelia::AureliaContext& ui, ImTextureID blurredBackdrop = 0);
+    void updateWorkspace(aurelia::AureliaContext& ui);
     void configureShowcase(int page, aurelia::ThemePreset theme, float scale, bool workbench, bool blur);
     void openCaptureOverlay(bool modal) noexcept { captureOverlay_ = modal ? 2 : 1; }
     void requestAutoFit() noexcept { showAutoFit_ = true; }
@@ -28,6 +29,7 @@ private:
     void drawClassic(aurelia::AureliaContext& ui);
     void drawDetails(aurelia::AureliaContext& ui);
     void drawCustomization(aurelia::AureliaContext& ui);
+    void drawWorkspace(aurelia::AureliaContext& ui);
     [[nodiscard]] bool matches(std::string_view text) const noexcept;
 
     DemoModel model_{};
@@ -36,6 +38,9 @@ private:
     int captureControls_ = 0;
     bool checkbox_ = true, galleryToggle_ = false, expanded_ = false;
     bool showCode_ = false, focusAction_ = false, showAutoFit_ = false;
+    bool saveWorkspace_ = false, restoreWorkspace_ = false, resetWorkspace_ = false;
+    std::optional<aurelia::WorkspaceLayout> savedWorkspace_;
+    int previewMode_ = 0;
     float motionSpeed_ = 1.0f, previewLevel_ = 0.62f;
     enum class Quality { Balanced, High, Low };
     Quality select_ = Quality::Balanced;
@@ -51,6 +56,7 @@ private:
     float searchProgress_ = 0.0f;
     std::array<char,128> searchText_{};
     std::string presetName_ = "Default";
+    ImVec4 previewColor_{0.21f,0.55f,0.91f,0.65f};
     float brightness_ = 0.65f;
     float depthNear_ = 15.0f;
     float depthFar_ = 75.0f;

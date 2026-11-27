@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -468,6 +469,7 @@ Response AureliaContext::keybind(const char* label, ImGuiKey* key, KeybindOption
     const bool wasCapturing = capturingKeybind_ == input.response.id.value;
     bool changed=false;
     if (options.disabled && capturingKeybind_==input.response.id.value) capturingKeybind_=0;
+    bool accepted=false;
     bool started=false;
     if (!options.disabled && input.pressed) {
         if (capturingKeybind_==input.response.id.value) capturingKeybind_=0;
@@ -483,8 +485,8 @@ Response AureliaContext::keybind(const char* label, ImGuiKey* key, KeybindOption
                 capturingKeybind_=0;
             else for (int candidate=ImGuiKey_NamedKey_BEGIN;candidate<ImGuiKey_NamedKey_END;++candidate) {
                 auto pressed=static_cast<ImGuiKey>(candidate);
-                if (ImGui::IsKeyPressed(pressed,false)) {
-                    changed=*key!=pressed; *key=pressed; capturingKeybind_=0; break;
+                if (ImGui::IsKeyPressed(pressed,false) && (!options.acceptKey || options.acceptKey(pressed))) {
+                    accepted=true; changed=*key!=pressed; *key=pressed; capturingKeybind_=0; break;
                 }
             }
         }
@@ -492,6 +494,8 @@ Response AureliaContext::keybind(const char* label, ImGuiKey* key, KeybindOption
     const bool capturing=capturingKeybind_==input.response.id.value;
     const char* name=capturing?"Press a key...":*key==ImGuiKey_None?"Unbound":ImGui::GetKeyName(*key);
     if (!name || !*name) name="Unknown key";
+    const std::string_view display = !capturing && !options.displayName.empty() ?
+                                    options.displayName : std::string_view(name);
     const float target=capturing?1.0f:0.0f;
     const float progress=(options.motionSeconds>0 && theme_.motion.enabled)?
         animations_.animate<Tween>(WidgetID{input.response.id.value},"keybind-capture",target,
@@ -499,13 +503,188 @@ Response AureliaContext::keybind(const char* label, ImGuiKey* key, KeybindOption
     const float ratio=options.labelRatio<0?theme_.metrics.controlLabelRatio:options.labelRatio;
     const Rect field=inputField(bounds,ratio,scale_);
     auto painter=paintContext();
-    paint(renderers_.keybind,painter,KeybindPaintData{bounds,visibleLabel(label),name,capturing,
+    paint(renderers_.keybind,painter,KeybindPaintData{bounds,visibleLabel(label),display,capturing,
         input.interaction(),options.disabled,progress,options.appearance,field});
     auto response = input.response;
     response.active = capturing;
     response.activated = capturing && !wasCapturing;
     response.deactivated = !capturing && wasCapturing;
-    response.changed = response.committed = changed;
+    response.changed = changed;
+    response.committed = changed || accepted;
+    return response;
+}
+
+bool AureliaContext::popup(WidgetID trigger, bool open, const std::function<void()>& body,
+                           ImVec2 size, float motionSeconds) {
+    requirePanel();
+    if (!trigger || !body || !std::isfinite(size.x) || !std::isfinite(size.y) ||
+        size.x <= 0 || size.y <= 0 || !std::isfinite(motionSeconds) || motionSeconds < 0)
+        throw std::invalid_argument("Aurelia: invalid popup");
+    ImGui::PushID(static_cast<int>(trigger.value));
+    if (open) ImGui::OpenPopup("##popup");
+    const bool active = ImGui::IsPopupOpen("##popup");
+    const auto motion = popupMotion(trigger,active,motionSeconds);
+    if (!active) {
+        ImGui::PopID();
+        return false;
+    }
+
+    const auto& colors = theme_.colors;
+    const auto work = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowSize({(std::min)(size.x*scale_,work.x),(std::min)(size.y*scale_,work.y)});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{theme_.metrics.paddingX*scale_,theme_.metrics.paddingY*scale_});
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding,theme_.metrics.rounding*scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize,theme_.metrics.borderWidth*scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*(std::max)(0.2f,motion.progress));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg,colors.overlay);
+    ImGui::PushStyleColor(ImGuiCol_Border,colors.border);
+    const bool visible = ImGui::BeginPopup("##popup",ImGuiWindowFlags_NoSavedSettings);
+    const auto clear = [&] {
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(4);
+        ImGui::PopID();
+    };
+    if (visible) {
+        const auto area = ImGui::GetCursorScreenPos(), available = ImGui::GetContentRegionAvail();
+        bool layoutPushed = false;
+        try {
+            layout_.push({area,{area.x+(std::max)(0.0f,available.x),area.y+(std::max)(0.0f,available.y)}},
+                         {},theme_.metrics.itemSpacing*scale_);
+            layoutPushed = true;
+            const bool closeOnEscape = !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape,false);
+            body();
+            if (closeOnEscape) ImGui::CloseCurrentPopup();
+        } catch (...) {
+            if (layoutPushed) layout_.pop();
+            ImGui::EndPopup();
+            clear();
+            throw;
+        }
+        layout_.pop();
+        ImGui::EndPopup();
+    }
+    clear();
+    return visible;
+}
+
+namespace {
+std::string hexColor(ImVec4 rgba) {
+    const auto byte = [](float value) { return static_cast<unsigned>(std::round(value*255)); };
+    char text[10];
+    std::snprintf(text,sizeof(text),"#%02X%02X%02X%02X",byte(rgba.x),byte(rgba.y),byte(rgba.z),byte(rgba.w));
+    return text;
+}
+
+bool readHex(std::string_view text, ImVec4& rgba) {
+    if (text.starts_with('#')) text.remove_prefix(1);
+    if (text.size() != 6 && text.size() != 8) return false;
+    std::uint32_t bits{};
+    const auto end = text.data()+text.size();
+    const auto [last,error] = std::from_chars(text.data(),end,bits,16);
+    if (error != std::errc{} || last != end) return false;
+    const auto alpha = text.size() == 8 ? float(bits&255)/255 : rgba.w;
+    if (text.size() == 6) bits <<= 8;
+    rgba = {float((bits>>24)&255)/255,float((bits>>16)&255)/255,float((bits>>8)&255)/255,alpha};
+    return true;
+}
+}
+
+Response AureliaContext::colorPicker(const char* label, ImVec4& rgba, ColorPickerOptions options) {
+    requirePanel(); validateLabel(label);
+    options.disabled |= effectivelyDisabled();
+    validateRatio(options.labelRatio); validateVisual(options.appearance,options.motionSeconds);
+    for (const auto channel : {rgba.x,rgba.y,rgba.z,rgba.w}) {
+        if (!(channel >= 0 && channel <= 1)) throw std::invalid_argument("Aurelia: invalid RGBA channel");
+    }
+    const Rect bounds = layout_.allocate(theme_.metrics.controlHeight*scale_);
+    const Rect field = inputField(bounds,options.labelRatio < 0 ? theme_.metrics.controlLabelRatio : options.labelRatio,scale_);
+    const auto input = registerInput(label,field,true,options.disabled,false);
+    auto response = input.response;
+    response.clicked = input.pressed;
+    const auto original = rgba;
+    response.active = popup(response.id,input.pressed && !options.disabled,[&] {
+        if (options.disabled) { ImGui::CloseCurrentPopup(); return; }
+        float hue, saturation, value;
+        ImGui::ColorConvertRGBtoHSV(rgba.x,rgba.y,rgba.z,hue,saturation,value);
+        if (colorHueOwner_ != response.id.value || ImGui::IsWindowAppearing()) {
+            colorHueOwner_ = response.id.value;
+            colorHue_ = hue;
+            colorHexActive_ = false;
+        }
+        if (saturation > 0 && value > 0) colorHue_ = hue;
+        hue = colorHue_;
+
+        const Rect rect = layout_.allocate(116*scale_);
+        const auto sv = registerInput("##sv",rect,true,false,true);
+        bool hsvChanged = false;
+        if (rect.width() > 0 && rect.height() > 0 && (sv.pressed || sv.response.active) &&
+            ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            const auto point = ImGui::GetMousePos();
+            saturation = (std::clamp)((point.x-rect.min.x)/rect.width(),0.0f,1.0f);
+            value = 1.0f-(std::clamp)((point.y-rect.min.y)/rect.height(),0.0f,1.0f);
+            hsvChanged = true;
+        }
+        if (sv.response.focused) {
+            const int x = ImGui::IsKeyPressed(ImGuiKey_RightArrow) - ImGui::IsKeyPressed(ImGuiKey_LeftArrow);
+            const int y = ImGui::IsKeyPressed(ImGuiKey_UpArrow) - ImGui::IsKeyPressed(ImGuiKey_DownArrow);
+            if (x || y) {
+                saturation = (std::clamp)(saturation+x*0.02f,0.0f,1.0f);
+                value = (std::clamp)(value+y*0.02f,0.0f,1.0f);
+                hsvChanged = true;
+            }
+        }
+        ImVec4 tint{0,0,0,1};
+        ImGui::ColorConvertHSVtoRGB(hue,1,1,tint.x,tint.y,tint.z);
+        auto& list = *ImGui::GetWindowDrawList();
+        const auto bright = ImGui::GetColorU32(tint);
+        const auto white = ImGui::GetColorU32(IM_COL32_WHITE);
+        const auto black = ImGui::GetColorU32(IM_COL32_BLACK);
+        const auto transparent = ImGui::GetColorU32(IM_COL32(0,0,0,0));
+        list.AddRectFilledMultiColor(rect.min,rect.max,white,bright,bright,white);
+        list.AddRectFilledMultiColor(rect.min,rect.max,transparent,transparent,black,black);
+        const ImVec2 marker{rect.min.x+saturation*rect.width(),rect.min.y+(1-value)*rect.height()};
+        list.AddCircle(marker,5*scale_,black,0,3*scale_);
+        list.AddCircle(marker,5*scale_,white,0,1.5f*scale_);
+        if (sv.response.focused) list.AddRect(rect.min,rect.max,ImGui::GetColorU32(theme_.colors.focus));
+
+        hsvChanged |= slider("Hue",hue,{.min=0,.max=1,.step=0.002f}).changed;
+        if (hsvChanged) {
+            colorHue_ = hue;
+            ImGui::ColorConvertHSVtoRGB(hue == 1 ? 0 : hue,saturation,value,rgba.x,rgba.y,rgba.z);
+        }
+        slider("Alpha",rgba.w,{.min=0,.max=1,.step=0.005f});
+        const auto rgbaChannel = [&](const char* name, float& channel) {
+            float byte = std::round(channel*255);
+            if (slider(name,byte,{.min=0,.max=255,.step=1,.decimals=0}).changed) channel = byte/255;
+        };
+        row({}, {Size::fill(),Size::fill()},[&] {
+            cell(0,[&] { rgbaChannel("R",rgba.x); });
+            cell(1,[&] { rgbaChannel("G",rgba.y); });
+        });
+        row({}, {Size::fill(),Size::fill()},[&] {
+            cell(0,[&] { rgbaChannel("B",rgba.z); });
+            cell(1,[&] { rgbaChannel("A",rgba.w); });
+        });
+        if (!colorHexActive_) colorHex_ = hexColor(rgba);
+        const auto hex = textInput("HEX",colorHex_,{.maxBytes=9});
+        if (hex.changed || hex.committed) readHex(colorHex_,rgba);
+        colorHexActive_ = hex.active;
+        row({}, {Size::fill(),Size::fill()},[&] {
+            cell(0,[&] { if (button("Copy HEX")) ImGui::SetClipboardText(hexColor(rgba).c_str()); });
+            cell(1,[&] { if (button("Paste HEX")) {
+                if (const char* clipboard = ImGui::GetClipboardText()) readHex(clipboard,rgba);
+            } });
+        });
+        const Rect preview = layout_.allocate(24*scale_);
+        ImGui::SetCursorScreenPos(preview.min);
+        ImGui::Dummy(preview.size());
+        detail::colorSwatch(list,preview,rgba,theme_,scale_);
+    },{370,440},options.motionSeconds);
+    auto painter = paintContext();
+    paint(renderers_.colorPicker,painter,ColorPickerPaintData{bounds,field,visibleLabel(label),rgba,input.interaction(),
+                                                            response.active,options.disabled,options.appearance});
+    response.changed = response.committed = original.x != rgba.x || original.y != rgba.y ||
+                           original.z != rgba.z || original.w != rgba.w;
     return response;
 }
 } // namespace aurelia

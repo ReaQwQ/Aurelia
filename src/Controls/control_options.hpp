@@ -54,10 +54,18 @@ struct EnumSelectOptions {
     float motionSeconds = 0.16f;
     ControlAppearance appearance{};
 };
+struct ColorPickerOptions {
+    bool disabled = false;
+    float labelRatio = -1.0f;
+    float motionSeconds = 0.16f;
+    ControlAppearance appearance{};
+};
 struct KeybindOptions {
     bool disabled = false;
     float labelRatio = -1.0f;
     float motionSeconds = 0.16f;
     ControlAppearance appearance{};
+    std::string_view displayName{};
+    bool (*acceptKey)(ImGuiKey) = nullptr;
 };
 } // namespace aurelia
