@@ -32,17 +32,20 @@ int main() try {
         ImGuiKey key=ImGuiKey_None;
         const std::array<const char*,3> options{"Low","Medium","High"};
         Rect sliderBounds{},rangeBounds{},keyBounds{};
+        float sliderPaint = 0, rangeLowPaint = 0;
         const auto defaultSlider=ui.renderers().slider;
         const auto defaultRange=ui.renderers().range;
         const auto defaultKey=ui.renderers().keybind;
         RendererRegistry registry;
         registry.slider=[&](PaintContext& paint,const SliderPaintData& data) {
             sliderBounds=data.bounds;
+            sliderPaint=data.progress;
             require(data.progress>=0 && data.progress<=1,"slider painter data invalid");
             defaultSlider(paint,data);
         };
         registry.range=[&](PaintContext& paint,const RangePaintData& data) {
             rangeBounds=data.bounds;
+            rangeLowPaint=data.lowProgress;
             require(data.lowProgress<=data.highProgress,"range painter inverted");
             defaultRange(paint,data);
         };
@@ -52,9 +55,9 @@ int main() try {
         };
         ui.overrideRenderers(registry);
         for (int frame=0;frame<14;++frame) {
-            if (frame==1) io.AddMousePosEvent(sliderBounds.max.x-9,sliderBounds.max.y-10);
+            if (frame==1) io.AddMousePosEvent(sliderBounds.min.x+9,sliderBounds.max.y-10);
             if (frame==2) io.AddMouseButtonEvent(0,true);
-            if (frame==3) io.AddMousePosEvent(sliderBounds.max.x-8,sliderBounds.max.y-10);
+            if (frame==3) io.AddMousePosEvent(sliderBounds.max.x-8,sliderBounds.max.y+15);
             if (frame==4) io.AddMouseButtonEvent(0,false);
             if (frame==5) io.AddMousePosEvent(keyBounds.min.x+20,keyBounds.min.y+16);
             if (frame==6) io.AddMouseButtonEvent(0,true);
@@ -63,7 +66,7 @@ int main() try {
             if (frame==9) io.AddKeyEvent(ImGuiKey_K,false);
             if (frame==10) io.AddMousePosEvent(rangeBounds.min.x+8,rangeBounds.max.y-10);
             if (frame==11) io.AddMouseButtonEvent(0,true);
-            if (frame==12) io.AddMousePosEvent(rangeBounds.max.x-8,rangeBounds.max.y-10);
+            if (frame==12) io.AddMousePosEvent(rangeBounds.max.x-8,rangeBounds.max.y+15);
             if (frame==13) io.AddMouseButtonEvent(0,false);
             ImGui::NewFrame(); ui.beginFrame();
             ImGui::SetNextWindowPos({30,30},ImGuiCond_Always);
@@ -92,6 +95,12 @@ int main() try {
             require(ImGui::GetDrawData() && ImGui::GetDrawData()->Valid &&
                     ImGui::GetDrawData()->TotalVtxCount>0,"Control painters produced no vertices");
             require(low<=high,"Range crossed handles");
+            if (frame == 3)
+                require(value > 0.9f && std::abs(sliderPaint-value) < 0.001f,
+                        "Captured slider outside its row must update and paint in the same frame");
+            if (frame == 12)
+                require(low > 70.0f && std::abs(rangeLowPaint-low/100) < 0.001f,
+                        "Captured range must paint the current value in the same frame");
         }
         // GUI activation is platform/frame dependent: a stable keyboard binding
         // and complete frame/draw lifecycle are checked without asserting exact input latency.

@@ -598,7 +598,7 @@ private:
     [[nodiscard]] Response snapshot(ImGuiID id, Rect bounds, bool remember = true);
     [[nodiscard]] bool effectivelyDisabled() const;
     void dragCommit(Response& response, bool disabled, float& first, float* second,
-                    float startFirst, float startSecond, bool immediate);
+                    float startFirst, float startSecond, bool immediate, bool started);
     [[nodiscard]] std::optional<float> numericEditor(ImGuiID owner, const char* tag,
         Rect field, float current, float minimum, float maximum, int decimals,
         bool disabled, const ControlAppearance& appearance, Response& response);
@@ -664,7 +664,7 @@ private:
     bool windowOpen_ = false;
     ImGuiWindow* windowOwner_ = nullptr;
     std::uint64_t scopeSerial_ = 0, windowSerial_ = 0;
-    struct WindowDragState { ImVec2 position{}; ImVec2 size{}; bool dragging = false; std::uint64_t lastSeen = 0; };
+    struct WindowDragState { ImVec2 position{}; ImVec2 size{}; bool dragging = false; std::uint64_t lastSeen = 0; ImVec2 grabOffset{}; };
     std::unordered_map<std::string, WindowDragState> windowDragStates_{};
     std::unordered_map<ImGuiID,bool> windowVisibility_;
     std::unordered_map<ImGuiID,unsigned> windowGeometryOptOut_;

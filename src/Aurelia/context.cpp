@@ -935,8 +935,10 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
         options.minimumSize.y*scale_ > size.y))
         throw std::invalid_argument("Aurelia Window: invalid minimum size");
     const bool hasBackdrop = options.appearance.backdropTexture != 0;
-    Rect viewport = hasBackdrop ? options.appearance.textureViewport
-                                : Rect{{0,0},ImGui::GetIO().DisplaySize};
+    const auto* mainViewport = ImGui::GetMainViewport();
+    const Rect viewport = hasBackdrop ? options.appearance.textureViewport :
+        Rect{mainViewport->Pos,{mainViewport->Pos.x+mainViewport->Size.x,
+                                mainViewport->Pos.y+mainViewport->Size.y}};
     const bool hasViewport = hasBackdrop || (std::isfinite(viewport.width()) &&
         std::isfinite(viewport.height()) && viewport.width() > 0 && viewport.height() > 0);
     if (hasBackdrop) {
@@ -954,10 +956,10 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
         drag = &it->second;
         drag->lastSeen = numericFrame_;
         if (options.resizable && !sized) size = drag->size;
-        if (options.draggable && drag->dragging && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            const ImVec2 delta = ImGui::GetIO().MouseDelta;
-            if (std::isfinite(delta.x) && std::isfinite(delta.y)) {
-                const ImVec2 requested{drag->position.x + delta.x, drag->position.y + delta.y};
+        if (options.draggable && drag->dragging && !imgui_->IO.AppFocusLost && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            const auto mouse = ImGui::GetMousePos();
+            if (ImGui::IsMousePosValid(&mouse)) {
+                const ImVec2 requested{mouse.x - drag->grabOffset.x, mouse.y - drag->grabOffset.y};
                 if (std::isfinite(requested.x) && std::isfinite(requested.y))
                     drag->position = requested;
             }
@@ -1045,7 +1047,12 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
                 if (options.draggable) {
                     (void)ImGui::InvisibleButton("##aurelia_window_drag", handle.size());
                     hovered = ImGui::IsItemHovered();
-                    dragging = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+                    const auto mouse = ImGui::GetMousePos();
+                    if (drag && ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+                        ImGui::IsMousePosValid(&mouse))
+                        drag->grabOffset = {mouse.x-pos.x,mouse.y-pos.y};
+                    dragging = ImGui::IsItemActive() && (drag->dragging || ImGui::IsItemActivated()) &&
+                        !imgui_->IO.AppFocusLost && ImGui::IsMouseDown(ImGuiMouseButton_Left);
                 } else {
                     ImGui::Dummy(handle.size());
                 }

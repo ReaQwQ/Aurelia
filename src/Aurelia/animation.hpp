@@ -47,6 +47,7 @@ public:
     template<class Method, class T>
     [[nodiscard]] T animate(WidgetID id, std::string_view property, T target,
                             const typename Method::Config& config = {});
+    void snapTween(WidgetID id, std::string_view property, float value) noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return states_.size(); }
     [[nodiscard]] std::uint64_t frame() const noexcept { return frame_; }
     void clear() noexcept { states_.clear(); frame_=0; active_=false; }

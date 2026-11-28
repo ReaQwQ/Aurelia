@@ -23,6 +23,15 @@ void AnimationStore::beginFrame(float deltaSeconds) {
             else ++it;
     }
 }
+void AnimationStore::snapTween(WidgetID id, std::string_view property, float value) noexcept {
+    const auto it = states_.find(KeyView{id.value, property});
+    if (it == states_.end() || it->second.isSpring || it->second.lanes != 1) return;
+    auto& state = it->second;
+    state.start[0] = state.target[0] = state.value[0] = value;
+    state.elapsed = 0;
+    state.seen = state.updated = frame_;
+}
+
 namespace detail {
 void springStep(float& value, float& velocity, float target, float k, float c, float dt) noexcept {
     if (dt <= 0) return;

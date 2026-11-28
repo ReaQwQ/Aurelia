@@ -131,8 +131,8 @@ void checkDraggableWindow() {
             if (frame==2) io.AddMouseButtonEvent(0,true);
             if (frame==3) io.AddMousePosEvent(114,98);
             if (frame==4) io.AddMousePosEvent(2000,2000);
-            if (frame==5) io.AddMouseButtonEvent(0,false);
-            if (frame==6) io.AddMousePosEvent(50,50);
+            if (frame==5) io.AddMousePosEvent(1800,1800);
+            if (frame==6) io.AddMouseButtonEvent(0,false);
             if (frame==9) io.AddMousePosEvent(200,180); // Content must not initiate drag.
             if (frame==10) io.AddMouseButtonEvent(0,true);
             if (frame==11) io.AddMousePosEvent(250,210);

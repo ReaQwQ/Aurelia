@@ -153,8 +153,8 @@ Response AureliaContext::textInput(const char* label, std::string* value, TextIn
 }
 
 void AureliaContext::dragCommit(Response& response, bool disabled, float& first, float* second,
-                                float startFirst, float startSecond, bool immediate) {
-    if (response.activated && response.active && !disabled)
+                                float startFirst, float startSecond, bool immediate, bool started) {
+    if (started)
         dragEdit_ = {response.id.value,startFirst,startSecond,false};
     if (dragEdit_.id == response.id.value) {
         dragEdit_.seen = frameSerial_;
@@ -197,11 +197,17 @@ Response AureliaContext::slider(const char* label, float* value,
     response.visible = ImGui::IsRectVisible(bounds.min,bounds.max);
     const auto trackState = response;
     bool changed=false, immediate=false;
+    const auto mouse = ImGui::GetMousePos();
+    const bool validMouse = ImGui::IsMousePosValid(&mouse);
+    const bool started = !options.disabled && input.response.active && track.width() > 0 &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left) && validMouse && trackPressed(bounds,mouse,scale_);
+    const bool captured = dragEdit_.id == input.response.id.value;
     if (!options.disabled) {
-        if (track.width() > 0 && !(dragEdit_.id == input.response.id.value && dragEdit_.cancelled) && input.response.active && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
-            trackPressed(bounds,ImGui::GetIO().MousePos,scale_)) {
-            const float next=controls::valueAt(ImGui::GetIO().MousePos.x,track.min.x,track.max.x,minimum,maximum);
-            changed=(next!=*value); *value=next;
+        if (track.width() > 0 && validMouse && input.response.active && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+            (started || (captured && !dragEdit_.cancelled))) {
+            const float next = controls::valueAt(mouse.x,track.min.x,track.max.x,minimum,maximum);
+            changed = next != *value;
+            *value = next;
         }
         if (input.response.focused) {
             const int dir=int(ImGui::IsKeyPressed(ImGuiKey_RightArrow))-int(ImGui::IsKeyPressed(ImGuiKey_LeftArrow));
@@ -217,7 +223,7 @@ Response AureliaContext::slider(const char* label, float* value,
     }
     auto drag = trackState;
     drag.changed = changed;
-    dragCommit(drag,options.disabled,*value,nullptr,startFirst,0,immediate);
+    dragCommit(drag,options.disabled,*value,nullptr,startFirst,0,immediate,started);
     response.changed = drag.changed;
     response.committed = drag.committed;
     const float hoverTarget=!options.disabled && input.response.hovered?1.0f:0.0f;
@@ -225,9 +231,11 @@ Response AureliaContext::slider(const char* label, float* value,
         animations_.animate<Tween>(WidgetID{input.response.id.value},"slider-hover",hoverTarget,
             TweenConfig{options.motionSeconds,Easing::OutCubic}):hoverTarget;
     const float target=controls::fraction(*value,minimum,maximum);
-    const float progress=(options.motionSeconds>0 && theme_.motion.enabled)?
-        animations_.animate<Tween>(WidgetID{input.response.id.value},"slider-value",target,
-            TweenConfig{options.motionSeconds,Easing::OutCubic}):target;
+    const WidgetID id{input.response.id.value};
+    const bool animateValue = options.motionSeconds > 0 && theme_.motion.enabled && !captured && !started;
+    if (!animateValue) animations_.snapTween(id,"slider-value",target);
+    const float progress = animateValue ? animations_.animate<Tween>(id,"slider-value",target,
+        TweenConfig{options.motionSeconds,Easing::OutCubic}) : target;
     const std::string text=controls::formatNumber(*value,options.decimals);
     auto painter=paintContext();
     paint(renderers_.slider,painter,SliderPaintData{bounds,visibleLabel(label),text,progress,
@@ -263,14 +271,17 @@ Response AureliaContext::rangeSlider(const char* label, float* low, float* high,
     bool changed=false, immediate=false;
     const ImVec2 mouse=ImGui::GetIO().MousePos;
     if (options.disabled && rangeActiveId_==input.response.id.value) rangeActiveId_=0;
+    const bool validMouse = ImGui::IsMousePosValid(&mouse);
+    const bool started = !options.disabled && input.response.active && track.width() > 0 &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left) && validMouse && trackPressed(bounds,mouse,scale_);
+    const bool captured = dragEdit_.id == input.response.id.value;
     if (!options.disabled) {
-        if (track.width() > 0 && !(dragEdit_.id == input.response.id.value && dragEdit_.cancelled) && input.response.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-            trackPressed(bounds,mouse,scale_)) {
+        if (started) {
             rangeActiveId_=input.response.id.value; rangeKeyboardId_=input.response.id.value;
             rangeActiveHandle_=controls::nearestHandle(mouse.x,track.min.x,track.max.x,
                                                        {*low,*high},minimum,maximum);
         }
-        if (track.width() > 0 && !(dragEdit_.id == input.response.id.value && dragEdit_.cancelled) && rangeActiveId_==input.response.id.value && input.response.active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (track.width() > 0 && validMouse && !(captured && dragEdit_.cancelled) && rangeActiveId_==input.response.id.value && input.response.active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             const float raw=controls::valueAt(mouse.x,track.min.x,track.max.x,minimum,maximum);
             const auto next=controls::setHandle({*low,*high},rangeActiveHandle_,raw,minimum,maximum);
             changed=next.low!=*low || next.high!=*high; *low=next.low; *high=next.high;
@@ -303,7 +314,7 @@ Response AureliaContext::rangeSlider(const char* label, float* low, float* high,
     }
     auto drag = trackState;
     drag.changed = changed;
-    dragCommit(drag,options.disabled,*low,high,startFirst,startSecond,immediate);
+    dragCommit(drag,options.disabled,*low,high,startFirst,startSecond,immediate,started);
     response.changed = drag.changed;
     response.committed = drag.committed;
     const auto animateProgress=[&](std::string_view prop,float target) {
@@ -311,8 +322,16 @@ Response AureliaContext::rangeSlider(const char* label, float* low, float* high,
             animations_.animate<Tween>(WidgetID{input.response.id.value},prop,target,
                 TweenConfig{options.motionSeconds,Easing::OutCubic}):target;
     };
-    const float lo=animateProgress("range-low",controls::fraction(*low,minimum,maximum));
-    const float hi=animateProgress("range-high",controls::fraction(*high,minimum,maximum));
+    const WidgetID id{input.response.id.value};
+    float lo = controls::fraction(*low,minimum,maximum);
+    float hi = controls::fraction(*high,minimum,maximum);
+    if (captured || started || !theme_.motion.enabled || options.motionSeconds == 0) {
+        animations_.snapTween(id,"range-low",lo);
+        animations_.snapTween(id,"range-high",hi);
+    } else {
+        lo = animateProgress("range-low",lo);
+        hi = animateProgress("range-high",hi);
+    }
     const float hover=animateProgress("range-hover",!options.disabled&&input.response.hovered?1.0f:0.0f);
     const std::string text=controls::formatNumber(*low,options.decimals)+" - "+controls::formatNumber(*high,options.decimals);
     auto painter=paintContext();
