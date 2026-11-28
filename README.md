@@ -11,6 +11,8 @@ Dear ImGui ベースの C++20 UI ライブラリです。ウィンドウやコ�
 
 ## 導入
 
+次の CPM 例は公開済みの v0.3.0 を取得します。手元の v0.4 開発版は `add_subdirectory` または CPM の `SOURCE_DIR` で指定します。
+
 CMake 3.21 以上が必要です。あらかじめ [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) をプロジェクトに置きます。
 
 ```cmake
@@ -30,12 +32,14 @@ Aurelia は静的ライブラリです。既定では Dear ImGui v1.92.9b を取
 
 ## 使用例
 
+以下は v0.4 の名前空間を使用します。
+
 既存の ImGui ホストから使う例です。`ui` をフレーム間で保持し、`drawSettings` をホストの `ImGui::NewFrame()` と `ImGui::Render()` の間に呼び出します。
 
 ```cpp
 #include <aurelia.hpp>
 
-void drawSettings(aurelia::AureliaContext& ui, bool& autosave) {
+void drawSettings(Aurelia::Context& ui, bool& autosave) {
     auto frame = ui.frame();
     if (auto window = ui.window("Settings", {.bounds = {{40, 40}, {360, 260}}}); window) {
         if (auto panel = ui.panel("Preferences"); panel) {

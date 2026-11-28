@@ -5,13 +5,15 @@
 namespace Aurelia {
 
 bool routeShortcuts(std::span<const Command> commands, ImGuiInputFlags flags) {
+    const Command* selected = nullptr;
     for (const auto& command : commands) {
-        if (command.enabled && command.invoke && command.shortcut && ImGui::Shortcut(command.shortcut,flags)) {
-            command.invoke(command.user);
-            return true;
-        }
+        if (!command.enabled || !command.invoke || !command.shortcut) continue;
+        const bool pressed = ImGui::Shortcut(command.shortcut,flags);
+        if (pressed && !selected) selected = &command;
     }
-    return false;
+    if (!selected) return false;
+    selected->invoke(selected->user);
+    return true;
 }
 
 bool CommandPalette::draw(const char* popupId, bool open, std::span<const Command> commands) {

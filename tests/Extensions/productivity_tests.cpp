@@ -1,4 +1,5 @@
 #include <aurelia.hpp>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <stdexcept>
@@ -61,15 +62,24 @@ int main() {
     bool kept = false;
     int submitted = 0;
     bool jumped = false;
+    int firstShortcut = 0, secondShortcut = 0;
+    const auto countShortcut = +[](void* counter) { ++*static_cast<int*>(counter); };
+    const std::array commands{
+        Command{"first","First",ImGuiKey_F5,countShortcut,&firstShortcut},
+        Command{"second","Second",ImGuiKey_F6,countShortcut,&secondShortcut},
+    };
     for (int frame=0; frame<3; ++frame) {
-        ui.renderFrame([]{
+        ui.renderFrame([&]{
             auto& io = ImGui::GetIO();
             io.IniFilename = nullptr;
             io.DisplaySize = {800,600};
             io.DeltaTime = 1.0f/60.0f;
             io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+            if (frame == 1) io.AddKeyEvent(ImGuiKey_F5,true);
+            if (frame == 2) io.AddKeyEvent(ImGuiKey_F6,true);
         },[&](Context& ui) {
             ui.appWindow("Productivity test",{.position=ImVec2{20,20},.size=ImVec2{540,500}},[&] {
+                routeShortcuts(commands,ImGuiInputFlags_RouteGlobal);
                 ui.button("Inspected button");
                 if (auto panel = ui.scrollArea("Rows",{.size={0,110}}); panel) {
                     const auto span = Layout::VirtualList(frame == 1 ? dynamic : fixed,
@@ -89,6 +99,7 @@ int main() {
             });
         },[](ImDrawData& data) { assert(data.Valid); });
     }
+    assert(firstShortcut == 1 && secondShortcut == 1);
     assert(kept && jumped && submitted < 100);
     assert(inspection.frame().rendered && inspection.frame().vertices > 0);
     assert(!inspection.windows().empty() && !inspection.items().empty());
