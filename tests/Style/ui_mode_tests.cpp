@@ -2,7 +2,7 @@
 #include <stdexcept>
 #include <iostream>
 int main() {
-    using namespace aurelia;
+    using namespace Aurelia;
     const auto modern=makeModeTheme(UIMode::Modern), classic=makeModeTheme(UIMode::Classic);
     if (modern.metrics.rounding <= classic.metrics.rounding ||
         modern.colors.panel==classic.colors.panel || modern.motion.enabled!=classic.motion.enabled)

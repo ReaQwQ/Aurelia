@@ -17,7 +17,7 @@ bool throws(Func f) {
 }
 
 void layoutTests() {
-    aurelia::LayoutSystem layout;
+    Aurelia::LayoutSystem layout;
     assert(throws([&] { (void)layout.allocate(10); }));
     layout.push({{10, 20}, {210, 220}}, {10, 12}, 7);
     assert(near(layout.availableWidth(), 180));
@@ -43,7 +43,7 @@ void layoutTests() {
 void registryAndContextTests() {
     ImGuiContext* imgui = ImGui::CreateContext();
     {
-        aurelia::AureliaContext ui(imgui);
+        Aurelia::AureliaContext ui(imgui);
         assert(static_cast<bool>(ui.renderers().button));
         assert(static_cast<bool>(ui.renderers().toggle));
         assert(static_cast<bool>(ui.renderers().panel));
@@ -55,8 +55,8 @@ void registryAndContextTests() {
         ui.setScale(1.5f);
         assert(near(ui.scale(), 1.5f));
         bool buttonUsed = false;
-        aurelia::RendererRegistry custom;
-        custom.button = [&](aurelia::PaintContext&, const aurelia::ButtonPaintData&) {
+        Aurelia::RendererRegistry custom;
+        custom.button = [&](Aurelia::PaintContext&, const Aurelia::ButtonPaintData&) {
             buttonUsed = true;
         };
         ui.overrideRenderers(custom);

@@ -4,23 +4,11 @@ Aurelia uses LunaSVG to parse and rasterize static SVG assets. A parsed asset ca
 
 ## Build and link
 
-SVG support defaults to OFF. Enable `AURELIA_ENABLE_SVG` before adding Aurelia with `add_subdirectory` or FetchContent. With CPM, pass it as a package option.
+SVG is available through the standard core target. The legacy target name remains available for existing builds.
 
 ```cmake
-CPMAddPackage(
-    NAME Aurelia
-    GITHUB_REPOSITORY ReaQwQ/Aurelia
-    GIT_TAG <revision-containing-svg-support>
-    OPTIONS "AURELIA_ENABLE_SVG ON"
-)
-target_link_libraries(my_app PRIVATE aurelia::svg)
+target_link_libraries(MyApp PRIVATE aurelia::aurelia)
 ```
-
-`aurelia::svg` links `aurelia::aurelia` transitively. For an installed build, enable SVG at build time, install Aurelia with its dependencies into one prefix, and use `find_package(Aurelia CONFIG REQUIRED COMPONENTS svg)` with the same target. A host ImGui target works as described in the [integration guide](integration.md). A source build with SVG enabled needs C and C++ compilers.
-
-SVG-enabled Aurelia reserves the LunaSVG and PlutoVG targets for its bundled builds. An existing external target causes configuration to fail. A later package lookup can reuse the bundled target in the same CMake scope. Linking separate copies into the same binary is unsupported because the upstream libraries use the same symbols.
-
-When upgrading Aurelia, rebuild both the EXE and any DLLs that use its C++ types. Use the same Dear ImGui build and compatible compiler and CRT settings across the DLL boundary.
 
 ## Load and draw
 
@@ -50,7 +38,7 @@ if (ui.iconButton("Settings", settings)) openSettings();
 
 `Original` preserves SVG colors and gradients. Use the default white draw tint to preserve the rendered color. `Monochrome` writes white RGB with the rendered coverage and opacity as alpha. ImGui multiplies that mask by the draw tint, so tint, animated color, and opacity changes reuse the texture. SVG `currentColor` resolves through the document's CSS `color` property in LunaSVG, with black as the default. Monochrome tint is applied later to the entire alpha mask, including shapes with explicitly specified SVG colors. Icon buttons use their theme foreground for monochrome icons and reduce opacity for disabled original-color icons.
 
-Draw bounds use ImGui screen coordinates. The SVG viewport is centered and fitted into those bounds using its intrinsic aspect ratio, while LunaSVG applies the SVG's `viewBox` and `preserveAspectRatio`. Widgets multiply layout sizes by `ui.scale()` once. Raster density then comes from `ImGuiIO::DisplayFramebufferScale`. For a 20-unit icon at density 1.25 and UI scale 1.0, Aurelia uploads 25 × 25 pixels. The Win32 demo uses physical ImGui coordinates and expresses its scale through `ui.setScale`. Align the destination bounds to your framebuffer pixel grid where appropriate. SVG drawing preserves fractional positions.
+Draw bounds use ImGui screen coordinates. The SVG viewport is centered and fitted into those bounds using its intrinsic aspect ratio, while LunaSVG applies the SVG's `viewBox` and `preserveAspectRatio`. Widgets multiply layout sizes by `ui.scale()` once. Raster density uses the drawing window's secondary viewport scale when available, and the main display framebuffer scale otherwise. For a 20-unit icon at density 1.25 and UI scale 1.0, Aurelia uploads 25 × 25 pixels. The Win32 demo uses physical ImGui coordinates and expresses its scale through `ui.setScale`. Align the destination bounds to your framebuffer pixel grid where appropriate. SVG drawing preserves fractional positions.
 
 Raster sizes through 64 pixels on each axis are exact after rounding up. Larger axes use 16-pixel steps. Repeated draws use the cached texture for the same asset revision and raster size. Mode belongs to the revision, and binding a texture backend starts a fresh texture generation. The default least-recently-used cache holds up to 256 textures and 32 MiB of RGBA texels. `setTextureBackend` accepts custom limits. If a new texture cannot fit because the available entries are still in use for submission, that draw is skipped and can retry after submission. `stats()` exposes cache and upload counters plus the total texel payload. A replacement upload can briefly coexist with the textures it will evict. The host's GPU allocation size may also include pitch, alignment, metadata, and retired resources. A native frame remembers up to 256 failed size keys before deferring further misses to the next frame.
 

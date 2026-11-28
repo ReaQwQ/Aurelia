@@ -24,7 +24,7 @@
 #endif
 #include <cassert>
 int main() {
-    using namespace aurelia;
+    using namespace Aurelia;
     const Rect bounds = detail::boundingRect(
         Triangle{{5.0f, 4.0f}, {20.0f, 6.0f}, {9.0f, 30.0f}});
     assert(bounds.min.x == 5.0f && bounds.min.y == 4.0f);

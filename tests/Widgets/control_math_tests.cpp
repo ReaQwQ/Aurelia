@@ -3,7 +3,7 @@
 #include <limits>
 #include <stdexcept>
 #include <iostream>
-using namespace aurelia::controls;
+using namespace Aurelia::Controls;
 namespace {
 void require(bool test, const char* message) { if(!test) throw std::runtime_error(message); }
 template<class F> void rejects(F&& action) {

@@ -22,7 +22,7 @@
 #include <cassert>
 
 int main() {
-    using namespace aurelia;
+    using namespace Aurelia;
     const Rect first{{10.0f, 20.0f}, {100.0f, 90.0f}};
     const Rect second{{50.0f, 0.0f}, {120.0f, 60.0f}};
     const Rect overlap = intersect(first, second);

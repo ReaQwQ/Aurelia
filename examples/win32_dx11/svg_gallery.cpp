@@ -26,7 +26,7 @@ constexpr GalleryIcon artwork[] = {
 };
 } // namespace
 
-SvgGallery::SvgGallery(aurelia::AureliaContext& ui) {
+SvgGallery::SvgGallery(Aurelia::AureliaContext& ui) {
     auto theme = ui.theme();
     theme.typography.heading *= ui.scale();
     theme.typography.label *= ui.scale();
@@ -36,20 +36,22 @@ SvgGallery::SvgGallery(aurelia::AureliaContext& ui) {
         std::string source = R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">)";
         source += icons[i].shape;
         source += "</svg>";
-        icons_[i] = ui.svg().load(source, {.mode = aurelia::SvgMode::Monochrome});
+        icons_[i] = ui.svg().load(source, {.mode = Aurelia::SvgMode::Monochrome});
     }
     for (std::size_t i = 0; i < artwork_.size(); ++i)
         artwork_[i] = ui.svg().load(artwork[i].shape);
 }
 
-void SvgGallery::draw(aurelia::AureliaContext& ui) {
-    using namespace aurelia;
+bool SvgGallery::draw(Aurelia::AureliaContext& ui) {
+    using namespace Aurelia;
     const auto display = ui.frameInfo().displaySize;
     const float s = ui.scale();
+    bool back = false;
     ui.window("SVG quality gallery", WindowOptions{
         .bounds = {{12, 12}, {(std::max)(33.0f,display.x-12), (std::max)(33.0f,display.y-12)}},
         .draggable = false}, [&] {
         ui.heading("SVG quality gallery");
+        back = ImGui::IsKeyPressed(ImGuiKey_Escape) || ui.button("Back to gallery").clicked;
         char subtitle[80];
         std::snprintf(subtitle, sizeof subtitle, "%.0f%% UI scale  |  %.0f px viewport", s * 100, display.x);
         ui.caption(subtitle);
@@ -64,7 +66,7 @@ void SvgGallery::draw(aurelia::AureliaContext& ui) {
         const float iconHeight = 56 * s * ((10 + columns - 1) / columns);
         const float ladderHeight = 86 * s * ((7 + ladderColumns - 1) / ladderColumns);
         const float cardHeight = 36*s + iconHeight + ladderHeight + 93*s;
-        ImGui::PushFont(ui.fonts().get(FontRole::Small), 13*s);
+        ImGui::PushFont(ui.fonts().get(FontRole::Small), 13.0f);
         const auto tile = [&](const SvgHandle& icon, std::string_view label, ImVec2 center,
                               float side, float labelOffset, ImU32 tint, ImU32 text) {
             const float half = side * .5f;
@@ -115,4 +117,5 @@ void SvgGallery::draw(aurelia::AureliaContext& ui) {
             ImGui::PopFont();
         });
     });
+    return back;
 }

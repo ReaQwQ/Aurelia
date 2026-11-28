@@ -7,7 +7,7 @@
 #include <functional>
 #include <string_view>
 
-namespace aurelia {
+namespace Aurelia {
 
 struct PaintContext {
     ImDrawList& drawList;
@@ -187,4 +187,10 @@ struct RendererRegistry {
 
 [[nodiscard]] RendererRegistry makeDefaultRenderers();
 
-} // namespace aurelia
+} // namespace Aurelia
+
+namespace Aurelia::Renderer::ImGui {
+using ::Aurelia::PaintContext;
+using ::Aurelia::RendererRegistry;
+using ::Aurelia::makeDefaultRenderers;
+}

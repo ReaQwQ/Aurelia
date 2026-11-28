@@ -3,7 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace aurelia {
+namespace Aurelia {
 float Toast::opacity() const noexcept {
     // Scale the ramps for very short notifications so they still get an opaque
     // middle interval instead of entering and exiting simultaneously.
@@ -33,4 +33,4 @@ void ToastManager::tick(float dt) {
     for (auto& entry : entries_) entry.age += dt;
     std::erase_if(entries_,[](const Toast& t) { return t.age >= t.duration; });
 }
-} // namespace aurelia
+} // namespace Aurelia

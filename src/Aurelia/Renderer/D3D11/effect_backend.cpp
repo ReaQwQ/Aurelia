@@ -13,7 +13,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace aurelia::effects::d3d11 {
+namespace Aurelia::Renderer::D3D11 {
 namespace {
 using Microsoft::WRL::ComPtr;
 
@@ -344,8 +344,14 @@ bool BlurResources::recordBlur(ID3D11ShaderResourceView* input, Extent scratch,
 bool BlurResources::drawScene(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source,
                               ID3D11RenderTargetView* target, Extent size,
                               std::string& error) {
+    return drawSceneScaled(context,source,target,size,size,error);
+}
+
+bool BlurResources::drawSceneScaled(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source,
+                                    ID3D11RenderTargetView* target, Extent sourceSize, Extent size,
+                                    std::string& error) {
     error.clear();
-    if (!ready() || !context || !target || !inspectSource(device_.Get(), source, size, error)) {
+    if (!ready() || !context || !target || !inspectSource(device_.Get(), source, sourceSize, error)) {
         if (error.empty()) error = "Aurelia FX: scene pass not ready";
         return false;
     }
@@ -430,4 +436,4 @@ bool BlurResources::captureAndBlur(ID3D11DeviceContext* context, ID3D11Texture2D
     return commands.submit(context,error);
 }
 
-} // namespace aurelia::effects::d3d11
+} // namespace Aurelia::Renderer::D3D11

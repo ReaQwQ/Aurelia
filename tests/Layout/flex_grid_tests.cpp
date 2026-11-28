@@ -4,8 +4,8 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
-using namespace aurelia;
-using namespace aurelia::layout;
+using namespace Aurelia;
+using namespace Aurelia::Layout;
 namespace {
 void check(bool b,const char* m){if(!b)throw std::runtime_error(m);}
 void near(float a,float b,const char* m){check(std::abs(a-b)<0.01f,m);}

@@ -8,7 +8,7 @@
 #include <span>
 #include <string_view>
 
-namespace aurelia {
+namespace Aurelia {
 
 class AureliaContext;
 class DrawView;
@@ -96,4 +96,17 @@ private:
 // The supplied draw list must belong to the current Aurelia frame.
 void DrawTo(ImDrawList& list, const SvgHandle& handle, Rect bounds, ImU32 tint = IM_COL32_WHITE);
 
-} // namespace aurelia
+} // namespace Aurelia
+
+namespace Aurelia::Extensions::SVG {
+using ::Aurelia::SvgMode;
+using ::Aurelia::SvgLoadOptions;
+using ::Aurelia::SvgHandle;
+using ::Aurelia::SvgBitmap;
+using ::Aurelia::SvgTextureBackend;
+using ::Aurelia::SvgCacheLimits;
+using ::Aurelia::SvgCacheStats;
+using ::Aurelia::SvgIconOptions;
+using ::Aurelia::SvgButtonOptions;
+using ::Aurelia::SvgCache;
+}

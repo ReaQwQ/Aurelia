@@ -17,7 +17,7 @@ void configureFrame() {
 
 int main() {
     auto* host = ImGui::CreateContext();
-    aurelia::AureliaContext context;
+    Aurelia::AureliaContext context;
     ImGuiMemAllocFunc allocate = nullptr;
     ImGuiMemFreeFunc free = nullptr;
     void* allocatorData = nullptr;
@@ -45,9 +45,9 @@ int main() {
     assert(context.notifications().entries().size() == 1);
     configureFrame();
 
-    aurelia::WindowOptions window{};
+    Aurelia::WindowOptions window{};
     window.bounds = {{50, 50}, {500, 400}};
-    aurelia::Theme theme = context.theme();
+    Aurelia::Theme theme = context.theme();
     theme.metrics.paddingX = 20;
     context.setTheme(theme);
     theme.typography.body = std::numeric_limits<float>::quiet_NaN();
@@ -57,45 +57,45 @@ int main() {
     } catch (const std::invalid_argument&) {}
     assert(context.theme().metrics.paddingX == 20);
 
-    aurelia::RendererRegistry renderers{};
+    Aurelia::RendererRegistry renderers{};
     renderers.window = [](auto&, const auto&) { throw std::runtime_error("window"); };
     context.setRenderers(renderers);
     try {
-        aurelia::AureliaContext::FrameScope frame(context);
-        aurelia::AureliaContext::WindowScope scope(context, "window", window);
+        Aurelia::AureliaContext::FrameScope frame(context);
+        Aurelia::AureliaContext::WindowScope scope(context, "window", window);
         assert(false);
     } catch (const std::runtime_error&) {}
-    assert(aurelia::GetContext() == nullptr);
+    assert(Aurelia::GetContext() == nullptr);
 
     renderers = {};
     renderers.panel = [](auto&, const auto&) { throw std::runtime_error("panel"); };
     context.setRenderers(renderers);
     try {
-        aurelia::AureliaContext::FrameScope frame(context);
-        aurelia::AureliaContext::WindowScope scope(context, "window", window);
-        aurelia::AureliaContext::PanelScope panel(context, "panel");
+        Aurelia::AureliaContext::FrameScope frame(context);
+        Aurelia::AureliaContext::WindowScope scope(context, "window", window);
+        Aurelia::AureliaContext::PanelScope panel(context, "panel");
         assert(false);
     } catch (const std::runtime_error&) {}
-    assert(aurelia::GetContext() == nullptr);
-    aurelia::RendererRegistry replacement{};
+    assert(Aurelia::GetContext() == nullptr);
+    Aurelia::RendererRegistry replacement{};
     replacement.panel = [&context](auto&, const auto&) {
         context.overrideRenderers({});
     };
     context.setRenderers(replacement);
     try {
-        aurelia::AureliaContext::FrameScope frame(context);
-        aurelia::AureliaContext::WindowScope scope(context, "window", window);
-        aurelia::AureliaContext::PanelScope panel(context, "panel");
+        Aurelia::AureliaContext::FrameScope frame(context);
+        Aurelia::AureliaContext::WindowScope scope(context, "window", window);
+        Aurelia::AureliaContext::PanelScope panel(context, "panel");
         assert(false);
     } catch (const std::logic_error&) {}
-    assert(aurelia::GetContext() == nullptr);
+    assert(Aurelia::GetContext() == nullptr);
     context.setRenderers({});
 
     try {
-        aurelia::AureliaContext::FrameScope frame(context);
-        aurelia::AureliaContext::WindowScope scope(context, "window", window);
-        aurelia::AureliaContext::PanelScope panel(context, "panel");
-        aurelia::AureliaContext::PanelScope nested(context, "nested");
+        Aurelia::AureliaContext::FrameScope frame(context);
+        Aurelia::AureliaContext::WindowScope scope(context, "window", window);
+        Aurelia::AureliaContext::PanelScope panel(context, "panel");
+        Aurelia::AureliaContext::PanelScope nested(context, "nested");
         throw std::runtime_error("unwind scopes");
     } catch (const std::runtime_error&) {}
     ImGui::Render();
@@ -109,12 +109,12 @@ int main() {
     assert(context.theme().metrics.paddingX == 20);
     configureFrame();
     {
-        aurelia::AureliaContext temporary(host);
+        Aurelia::AureliaContext temporary(host);
         temporary.beginFrame();
     }
-    assert(aurelia::GetContext() == nullptr);
+    assert(Aurelia::GetContext() == nullptr);
     {
-        aurelia::AureliaContext::FrameScope frame(context);
+        Aurelia::AureliaContext::FrameScope frame(context);
     }
     context.shutdown();
     ImGui::Render();
@@ -122,14 +122,14 @@ int main() {
     context.initialize(host);
     configureFrame();
     {
-        aurelia::AureliaContext::FrameScope frame(context);
-        aurelia::AureliaContext::WindowScope windowScope(context,"cancel window",window);
-        aurelia::AureliaContext::PanelScope panelScope(context,"cancel panel");
+        Aurelia::AureliaContext::FrameScope frame(context);
+        Aurelia::AureliaContext::WindowScope windowScope(context,"cancel window",window);
+        Aurelia::AureliaContext::PanelScope panelScope(context,"cancel panel");
         context.shutdown();
         context.initialize(host);
         context.beginFrame();
     }
-    assert(aurelia::GetContext() == &context);
+    assert(Aurelia::GetContext() == &context);
     context.endFrame();
     ImGui::Render();
     context.shutdown();

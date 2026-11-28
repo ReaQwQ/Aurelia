@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace aurelia {
+namespace Aurelia {
 namespace {
 float fontSize(const PaintContext& ctx, FontRole role) {
     return ctx.theme.typography.size(role);
@@ -435,4 +435,4 @@ bool stockSelectionFocus(const RendererRegistry& renderers) {
     return isStock(renderers.selection,&selection);
 }
 }
-} // namespace aurelia
+} // namespace Aurelia

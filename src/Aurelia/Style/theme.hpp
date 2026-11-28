@@ -4,7 +4,7 @@
 #include <Aurelia/animation.hpp>
 #include <Aurelia/scrollbar.hpp>
 
-namespace aurelia {
+namespace Aurelia {
 
 // Colors are packed ImU32, independent from widget logic / painter selection.
 enum class ColorRole {
@@ -91,4 +91,14 @@ struct Theme {
 
 [[nodiscard]] Theme makeTheme(ThemePreset preset = ThemePreset::ModernDark);
 
-} // namespace aurelia
+} // namespace Aurelia
+
+namespace Aurelia::Style {
+using ::Aurelia::ColorRole;
+using ::Aurelia::ThemePreset;
+using ::Aurelia::Palette;
+using ::Aurelia::Metrics;
+using ::Aurelia::Typography;
+using ::Aurelia::Theme;
+using ::Aurelia::makeTheme;
+}

@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <limits>
 
-namespace aurelia::layout {
+namespace Aurelia::Layout {
 namespace {
 void nonnegative(float x) {
     if (!std::isfinite(x) || x < 0.0f)
@@ -100,7 +100,7 @@ std::vector<Rect> flex(Rect bounds, std::span<const FlexItem> items, FlexOptions
     return result;
 }
 
-GridResult grid(Rect bounds, std::span<const GridItem> items, GridOptions o) {
+std::size_t detail::gridColumns(Rect bounds, std::size_t itemCount, GridOptions o) {
     validate(bounds,o.padding); nonnegative(o.columnGap); nonnegative(o.rowGap);
     if (!std::isfinite(o.minimumColumnWidth) || o.minimumColumnWidth <= 0.0f)
         throw std::invalid_argument("Aurelia layout: invalid minimum column width");
@@ -112,10 +112,16 @@ GridResult grid(Rect bounds, std::span<const GridItem> items, GridOptions o) {
         // Bound the float->size_t conversion before it can overflow.
         if (ratio >= 4097.0) throw std::invalid_argument("Aurelia layout: too many columns");
         columns = (std::min)((std::max)(std::size_t(1), static_cast<std::size_t>(ratio)),
-                             (std::max)(std::size_t(1), items.size()));
+                             (std::max)(std::size_t(1), itemCount));
     }
     // A million explicit columns would overflow memory in a tiny grid.
     if (columns > 4096) throw std::invalid_argument("Aurelia layout: too many columns");
+    return columns;
+}
+
+GridResult grid(Rect bounds, std::span<const GridItem> items, GridOptions o) {
+    const auto columns = detail::gridColumns(bounds,items.size(),o);
+    const float width = content(bounds.width(),o.padding.x);
     const double track = (std::max)(0.0, (double(width) - double(columns-1)*o.columnGap)/columns);
     GridResult result;
     result.columns = columns;
@@ -154,4 +160,4 @@ GridResult grid(Rect bounds, std::span<const GridItem> items, GridOptions o) {
     result.contentHeight = coordinate(y + o.padding.y);
     return result;
 }
-} // namespace aurelia::layout
+} // namespace Aurelia::Layout

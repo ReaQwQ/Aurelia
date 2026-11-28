@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-namespace aurelia::layout {
+namespace Aurelia::Layout {
 // Pure geometry. All dimensions are physical screen pixels. Call from an
 // ImGui frame, then use the returned Rects with existing Draw/Window APIs.
 // This does NOT alter ImGui's cursor or the legacy LayoutSystem stack.
@@ -48,6 +48,9 @@ struct GridOptions {
     float rowGap = 0.0f;
     ImVec2 padding{};
 };
+namespace detail {
+std::size_t gridColumns(Rect bounds, std::size_t itemCount, GridOptions);
+}
 struct GridResult {
     std::vector<Rect> items;
     std::size_t columns = 0;
@@ -58,4 +61,4 @@ struct GridResult {
 // can overflow; never divide by zero or produce negative rectangles.
 [[nodiscard]] GridResult grid(Rect bounds, std::span<const GridItem> items,
                               GridOptions options = {});
-} // namespace aurelia::layout
+} // namespace Aurelia::Layout

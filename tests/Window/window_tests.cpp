@@ -14,7 +14,7 @@ template<class F> void rejects(F f) {
     throw std::runtime_error("Window validation should reject request");
 }
 void checkUV() {
-    using namespace aurelia;
+    using namespace Aurelia;
     const auto uv = windowUV({{25,30},{125,100}},{{5,10},{205,150}});
     require(std::abs(uv.min.x-0.1f)<0.00001f &&
             std::abs(uv.min.y-(20.0f/140.0f))<0.00001f &&
@@ -27,8 +27,8 @@ void checkUV() {
         {{0,0},{std::numeric_limits<float>::infinity(),10}}); });
 }
 void checkDragBounds() {
-    using aurelia::clampWindowPosition;
-    using aurelia::Rect;
+    using Aurelia::clampWindowPosition;
+    using Aurelia::Rect;
     const Rect viewport{{10,20},{410,320}};
     const auto middle = clampWindowPosition({35,45},{100,80},viewport);
     require(middle.x == 35 && middle.y == 45,"Dragging inside viewport must preserve position");
@@ -51,23 +51,23 @@ void checkWindowLifecycle() {
         io.DeltaTime = 1.0f/60.0f;
         io.IniFilename = nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-        aurelia::AureliaContext ui(imgui);
+        Aurelia::AureliaContext ui(imgui);
         const auto defaultWindow = ui.renderers().window;
         const auto defaultPanel = ui.renderers().panel;
         int windowPaints = 0;
         int panelPaints = 0;
-        aurelia::WindowPaintData capturedWindow{};
-        aurelia::Rect capturedPanel{};
-        aurelia::RendererRegistry customized{};
-        customized.window = [&](aurelia::PaintContext& paint,
-                                const aurelia::WindowPaintData& data) {
+        Aurelia::WindowPaintData capturedWindow{};
+        Aurelia::Rect capturedPanel{};
+        Aurelia::RendererRegistry customized{};
+        customized.window = [&](Aurelia::PaintContext& paint,
+                                const Aurelia::WindowPaintData& data) {
             ++windowPaints;
             capturedWindow = data;
             require(data.bounds.width() > 500.0f, "Window bounds not passed to painter");
             defaultWindow(paint,data);
         };
-        customized.panel = [&](aurelia::PaintContext& paint,
-                               const aurelia::PanelPaintData& data) {
+        customized.panel = [&](Aurelia::PaintContext& paint,
+                               const Aurelia::PanelPaintData& data) {
             ++panelPaints;
             capturedPanel = data.bounds;
             defaultPanel(paint,data);
@@ -75,7 +75,7 @@ void checkWindowLifecycle() {
         ui.overrideRenderers(customized);
         ImGui::NewFrame();
         ui.beginFrame();
-        aurelia::WindowOptions options{};
+        Aurelia::WindowOptions options{};
         options.bounds = {{15,20},{785,580}};
         rejects([&]{ (void)ui.beginWindow("bad", {}); });
         const bool visible = ui.beginWindow("Aurelia window test", options);
@@ -109,19 +109,19 @@ void checkDraggableWindow() {
         io.DeltaTime = 1.0f/60.0f;
         io.IniFilename = nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-        aurelia::AureliaContext ui(imgui);
+        Aurelia::AureliaContext ui(imgui);
         const auto originalPainter = ui.renderers().window;
-        aurelia::WindowPaintData painted{};
+        Aurelia::WindowPaintData painted{};
         int paints = 0;
-        aurelia::RendererRegistry registry{};
-        registry.window = [&](aurelia::PaintContext& context,
-                              const aurelia::WindowPaintData& data) {
+        Aurelia::RendererRegistry registry{};
+        registry.window = [&](Aurelia::PaintContext& context,
+                              const Aurelia::WindowPaintData& data) {
             painted = data;
             ++paints;
             originalPainter(context,data);
         };
         ui.overrideRenderers(registry);
-        aurelia::WindowOptions options{};
+        Aurelia::WindowOptions options{};
         options.bounds = {{50,60},{350,280}};
         options.title = "Grab this header";
         options.appearance.backdropTexture = static_cast<ImTextureID>(1);

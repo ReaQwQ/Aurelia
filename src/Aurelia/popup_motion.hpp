@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <unordered_map>
 
-namespace aurelia::popup {
+namespace Aurelia::Popup {
 enum class Phase { Closed, Opening, Open, Closing };
 struct Motion {
     Phase phase = Phase::Closed;
@@ -27,4 +27,4 @@ private:
     float dt_ = 0;
     bool ready_ = false;
 };
-} // namespace aurelia::popup
+} // namespace Aurelia::Popup

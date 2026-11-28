@@ -3,7 +3,7 @@
 #include <limits>
 #include <stdexcept>
 #include <iostream>
-using namespace aurelia::search;
+using namespace Aurelia::Search;
 namespace {
 void check(bool b,const char* why) { if(!b) throw std::runtime_error(why); }
 template<class F> void invalid(F f) {

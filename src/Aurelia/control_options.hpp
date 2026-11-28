@@ -3,7 +3,7 @@
 #include <Aurelia/Style/theme.hpp>
 #include <cstddef>
 
-namespace aurelia {
+namespace Aurelia {
 
 enum class ButtonStyle { Standard, Primary, Quiet };
 struct ButtonOptions {
@@ -68,4 +68,4 @@ struct KeybindOptions {
     std::string_view displayName{};
     bool (*acceptKey)(ImGuiKey) = nullptr;
 };
-} // namespace aurelia
+} // namespace Aurelia

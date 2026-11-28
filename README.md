@@ -6,8 +6,8 @@ Dear ImGui ベースの C++20 UI ライブラリです。ウィンドウやコ�
 - Spring / Tween アニメーション、トースト通知
 - Flex / Grid、入れ子のレイアウト
 - アプリウィンドウ、DockSpace、入れ子の ScrollArea
-- LunaSVG を使った静的 SVG アイコン、ロゴ、画像の描画（任意）
-- Windows 用の D3D11 背景ブラー（任意）
+- LunaSVG を使った静的 SVG アイコン、ロゴ、画像の描画
+- Windows 用の D3D11 背景ブラー
 
 ## 導入
 
@@ -66,11 +66,10 @@ ui.dockSpace("Workspace", [&] {
 });
 ```
 
-SVG を使うには `AURELIA_ENABLE_SVG=ON` でビルドし、`aurelia::svg` をリンクします。読み込んだ SVG は `SvgHandle` として再利用でき、単色アイコンの色は描画時に指定できます。テクスチャの接続方法と使用例は [SVG ガイド](docs/svg.md) にあります。
+SVG は標準搭載です。読み込んだ SVG は Aurelia::SvgHandle として再利用でき、単色アイコンの色は描画時に指定できます。詳しくは [SVG ガイド](docs/svg.md) を参照してください。
 
 SVG の入力には信頼済みのアセットを使用してください。ホストは描画データの消費または破棄を済ませてから `ui.svg().finishFrame()` を呼びます。Aurelia を更新する際は、Aurelia の型を共有する EXE と DLL をまとめて再ビルドしてください。
 
-CPM から SVG を利用する場合は、SVG 対応を含むリビジョンを指定し、パッケージオプションに `"AURELIA_ENABLE_SVG ON"` を渡してください。
 
 ## サンプル
 
@@ -85,3 +84,9 @@ SVG を有効にしたサンプルを `--svg-gallery` 付きで起動すると�
 ## ライセンス
 
 Aurelia は [MIT ライセンス](LICENSE) です。Dear ImGui にも [MIT ライセンス](https://github.com/ocornut/imgui/blob/v1.92.9b/LICENSE.txt) が適用されます。サンプルは OS に入っているフォントを使います。
+
+## v0.4 の API と Example
+
+- [移行ガイド](docs/migration-0.4.md) に名前空間、ヘッダー、CMake、D3D11 シェーダーの変更をまとめています。
+- [生産性 API](docs/productivity.md) では仮想リスト・グリッド・テーブル、コマンド、履歴、Markdown、Inspector を扱います。
+- Example の Large Data では100万件のデータを表示します。Productivity では編集の取り消し、Ctrl+K、ドラッグ＆ドロップ、Markdown、Inspector を試せます。

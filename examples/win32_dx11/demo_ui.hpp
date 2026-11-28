@@ -7,9 +7,15 @@
 
 class DemoUI {
 public:
-    void draw(aurelia::AureliaContext& ui, ImTextureID blurredBackdrop = 0);
-    void updateWorkspace(aurelia::AureliaContext& ui);
-    void configureShowcase(int page, aurelia::ThemePreset theme, float scale, bool workbench, bool blur);
+    void draw(Aurelia::AureliaContext& ui, ImTextureID blurredBackdrop = 0);
+    void updateWorkspace(Aurelia::AureliaContext& ui);
+    void setScale(float scale) noexcept {
+        if (scale != platformScale_) { platformScale_ = uiScale_ = scale; }
+    }
+    [[nodiscard]] bool wantsSvg() const noexcept { return openSvg_; }
+    void requestSvg(bool open = true) noexcept { openSvg_ = open; }
+    void requestInspector(bool enabled = true) noexcept { showInspector_ = enabled; }
+    void configureShowcase(int page, Aurelia::ThemePreset theme, float scale, bool workbench, bool blur);
     void openCaptureOverlay(bool modal) noexcept { captureOverlay_ = modal ? 2 : 1; }
     void requestAutoFit() noexcept { showAutoFit_ = true; }
     void requestActionFocus() noexcept { focusAction_ = true; }
@@ -21,15 +27,19 @@ public:
     [[nodiscard]] bool blurEnabled() const noexcept { return blurEnabled_; }
     [[nodiscard]] bool vsyncEnabled() const noexcept { return vsync_; }
 private:
-    void configureTheme(aurelia::AureliaContext& ui);
-    void drawGallery(aurelia::AureliaContext& ui);
-    void drawGalleryPage(aurelia::AureliaContext& ui);
-    void drawToolbar(aurelia::AureliaContext& ui);
-    void drawModern(aurelia::AureliaContext& ui);
-    void drawClassic(aurelia::AureliaContext& ui);
-    void drawDetails(aurelia::AureliaContext& ui);
-    void drawCustomization(aurelia::AureliaContext& ui);
-    void drawWorkspace(aurelia::AureliaContext& ui);
+    void configureTheme(Aurelia::AureliaContext& ui);
+    void drawGallery(Aurelia::AureliaContext& ui);
+    void drawGalleryPage(Aurelia::AureliaContext& ui);
+    void drawToolbar(Aurelia::AureliaContext& ui);
+    void drawModern(Aurelia::AureliaContext& ui);
+    void drawClassic(Aurelia::AureliaContext& ui);
+    void drawDetails(Aurelia::AureliaContext& ui, bool compact = false);
+    void drawCustomization(Aurelia::AureliaContext& ui);
+    void drawWorkspace(Aurelia::AureliaContext& ui);
+    void drawProductivity(Aurelia::AureliaContext& ui);
+    void drawData(Aurelia::AureliaContext& ui);
+    void drawInspector();
+    [[nodiscard]] bool commandBar();
     [[nodiscard]] bool matches(std::string_view text) const noexcept;
 
     DemoModel model_{};
@@ -39,7 +49,7 @@ private:
     bool checkbox_ = true, galleryToggle_ = false, expanded_ = false;
     bool showCode_ = false, focusAction_ = false, showAutoFit_ = false;
     bool saveWorkspace_ = false, restoreWorkspace_ = false, resetWorkspace_ = false;
-    std::optional<aurelia::WorkspaceLayout> savedWorkspace_;
+    std::optional<Aurelia::WorkspaceLayout> savedWorkspace_;
     int previewMode_ = 0;
     float motionSpeed_ = 1.0f, previewLevel_ = 0.62f;
     enum class Quality { Balanced, High, Low };
@@ -47,7 +57,7 @@ private:
     ImVec2 actionCenter_{}, pageCenter_{};
     ImVec2 controlCenter_{};
     std::string projectName_ = "Workspace";
-    aurelia::UIMode mode_ = aurelia::UIMode::Modern;
+    Aurelia::UIMode mode_ = Aurelia::UIMode::Modern;
     bool vsync_ = true;
     bool shellOpen_ = true;
     bool showCustomization_ = false;
@@ -62,9 +72,22 @@ private:
     float depthFar_ = 75.0f;
     int quality_ = 1;
     ImGuiKey shortcut_ = ImGuiKey_None;
-    float transitionAge_ = 1.0f;
+    std::optional<Aurelia::Theme> themeFrom_;
+    int previousPreset_ = -1, previousAccent_ = -1;
+    double themeChange_ = 0;
+    bool openSvg_ = false, showInspector_ = false, capturingInspector_ = false;
+    Aurelia::Extensions::Inspector::Capture inspector_;
+    Aurelia::Extensions::Inspector::Frame previousStats_{};
+    Aurelia::CommandPalette palette_;
+    Aurelia::Utils::EditHistory history_;
+    std::optional<Aurelia::Extensions::Markdown::Document> document_;
+    std::optional<Aurelia::Layout::VirtualRows> variableRows_;
+    int dataMode_ = 0;
+    int dataJump_ = -1;
+    float exposure_ = .45f, exposureStart_ = .45f;
+    int inbox_ = 0;
 
-    float uiScale_ = 1.0f;
+    float uiScale_ = 1.0f, platformScale_ = 0.0f;
     float rounding_ = 10.0f;
     float padding_ = 13.0f;
     bool motionEnabled_ = true;
@@ -83,12 +106,12 @@ private:
     float scrollbarFade_ = 0.16f;
     float scrollbarWheelStep_ = 42.0f;
     float scrollbarIdleOpacity_ = 0.34f;
-    [[nodiscard]] aurelia::ScrollbarOptions scrollbarOptions() const noexcept {
+    [[nodiscard]] Aurelia::ScrollbarOptions scrollbarOptions() const noexcept {
         return {customScrollbar_,smoothScroll_,alwaysShowScrollbar_};
     }
-    aurelia::TextInputOptions textOptions_{.maxBytes=64,.labelRatio=0.42f};
-    aurelia::SliderOptions sliderOptions_{};
-    aurelia::RangeSliderOptions rangeOptions_{};
-    aurelia::EnumSelectOptions enumOptions_{.labelRatio=0.42f};
-    aurelia::KeybindOptions keybindOptions_{.labelRatio=0.42f};
+    Aurelia::TextInputOptions textOptions_{.maxBytes=64,.labelRatio=0.42f};
+    Aurelia::SliderOptions sliderOptions_{};
+    Aurelia::RangeSliderOptions rangeOptions_{};
+    Aurelia::EnumSelectOptions enumOptions_{.labelRatio=0.42f};
+    Aurelia::KeybindOptions keybindOptions_{.labelRatio=0.42f};
 };

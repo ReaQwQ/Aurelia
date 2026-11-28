@@ -1,6 +1,6 @@
 #include <Aurelia/context.hpp>
 
-namespace aurelia {
+namespace Aurelia {
 
 Widget RegisterDrawWidget(const char* key, Rect bounds, Rect hitBounds,
                           bool interactive, bool disabled) {
@@ -17,4 +17,4 @@ ImDrawList& GetCurrentDrawList() {
     return context->drawList();
 }
 
-} // namespace aurelia
+} // namespace Aurelia

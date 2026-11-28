@@ -3,7 +3,7 @@
 #include <array>
 #include <cstddef>
 
-namespace aurelia {
+namespace Aurelia {
 enum class FontRole : std::size_t { Body, BodyMedium, Heading, Mono, Small, Display, Title, Label, Count };
 
 // FontManager keeps non-owning pointers; the host's ImFontAtlas owns the fonts.
@@ -31,4 +31,4 @@ public:
 private:
     std::array<ImFont*, static_cast<std::size_t>(FontRole::Count)> fonts_{};
 };
-} // namespace aurelia
+} // namespace Aurelia

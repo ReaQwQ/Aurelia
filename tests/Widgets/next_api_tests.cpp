@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <type_traits>
 
-using namespace aurelia;
+using namespace Aurelia;
 
 namespace {
 enum class Quality { Fast, Balanced, Complete };
@@ -122,9 +122,9 @@ int main() {
             ui.grid({.columns=2,.rows=1,.rowHeight=60},[&] {
                 ui.cell(1,[&] { ui.text("Grid"); });
             });
-            layout::LayoutNode root{.id=1,.kind=layout::NodeKind::Row};
+            Layout::LayoutNode root{.id=1,.kind=Layout::NodeKind::Row};
             root.children={{.id=2,.intrinsic={80,32}},{.id=3,.intrinsic={90,32}}};
-            ui.measured(layout::layoutTree(root,ui.layoutArea()),[&] {
+            ui.measured(Layout::layoutTree(root,ui.layoutArea()),[&] {
                 ui.cell(1,[&] { ui.text("Measured"); });
                 ui.cell(0,[&] { ui.text("Content"); });
             });

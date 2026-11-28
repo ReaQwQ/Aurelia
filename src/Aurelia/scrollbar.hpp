@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 
-namespace aurelia {
+namespace Aurelia {
 
 // ImGui still owns scrollbar hit testing, pointer dragging, and clipping.
 // Aurelia owns only visual presentation and optional wheel easing.
@@ -26,7 +26,7 @@ struct ScrollbarTheme {
     std::uint32_t trackColor = 0x44151811u;
 };
 
-namespace scroll {
+namespace Scroll {
 struct Thumb {
     float start = 0.0f;
     float length = 0.0f;
@@ -38,5 +38,5 @@ struct Thumb {
 // Frame-rate-independent exponential approach; elapsed seconds, not frame counts.
 [[nodiscard]] float approach(float current, float target, float dt, float seconds);
 void validate(const ScrollbarTheme& theme, float scale);
-} // namespace scroll
-} // namespace aurelia
+} // namespace Scroll
+} // namespace Aurelia

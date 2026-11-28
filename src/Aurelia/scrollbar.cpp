@@ -3,7 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace aurelia::scroll {
+namespace Aurelia::Scroll {
 namespace {
 [[nodiscard]] bool finiteNonnegative(float value) noexcept {
     return std::isfinite(value) && value >= 0.0f;
@@ -49,4 +49,4 @@ void validate(const ScrollbarTheme& theme,float scale) {
         !std::isfinite(theme.wheelStep*scale))
         throw std::invalid_argument("Aurelia Scroll: invalid scrollbar theme");
 }
-} // namespace aurelia::scroll
+} // namespace Aurelia::Scroll

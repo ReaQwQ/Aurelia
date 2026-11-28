@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <unordered_set>
 
-namespace aurelia::layout {
+namespace Aurelia::Layout {
 namespace {
 void nonnegative(float v) {
     if (!std::isfinite(v) || v < 0.0f)
@@ -95,7 +95,7 @@ Measured measure(const LayoutNode& node, ImVec2 available, std::pmr::memory_reso
         // Determine responsive column count before spans are applied. A span
         // in an automatic grid gracefully contracts to one column on mobile.
         const Rect sizeBounds{{0,0},{w,(std::max)(h,0.0f)}};
-        const auto columnCount = grid(sizeBounds,cells,options).columns;
+        const auto columnCount = detail::gridColumns(sizeBounds,cells.size(),options);
         for (std::size_t i=0;i<cells.size();++i)
             cells[i].columnSpan = node.gridColumns == 0 ?
                 (std::min)(m.children[i].source->columnSpan,columnCount) :
@@ -158,21 +158,20 @@ void arrange(const Measured& m, Rect bounds, TreeResult& out, FlexScratch& scrat
         for (std::size_t i=0;i<m.children.size();++i)
             arrangeChild(m.children[i],rects[i],out,scratch);
     } else if (n.kind == NodeKind::Grid) {
-        std::vector<GridItem> placeholders(m.children.size(),GridItem{0.0f,1});
+        std::vector<GridItem> cells(m.children.size());
         const GridOptions o{n.gridColumns,n.minimumColumnWidth,n.gap,n.gap,n.padding};
-        const auto columnCount=grid(bounds,placeholders,o).columns;
-        for (std::size_t i=0;i<m.children.size();++i)
-            placeholders[i].columnSpan = n.gridColumns == 0 ?
+        const auto columnCount=detail::gridColumns(bounds,cells.size(),o);
+        for (std::size_t i=0;i<m.children.size();++i) {
+            cells[i].height = m.children[i].size.y;
+            cells[i].columnSpan = n.gridColumns == 0 ?
                 (std::min)(m.children[i].source->columnSpan,columnCount) :
                 m.children[i].source->columnSpan;
-        const auto tracks=grid(bounds,placeholders,o);
-        std::vector<GridItem> cells;
-        cells.reserve(m.children.size());
-        for (std::size_t i=0;i<m.children.size();++i) {
-            const auto& child=m.children[i];
-            const float height=child.widthSensitive ?
-                responsiveHeight(*child.source,{tracks.items[i].width(),bounds.height()}) : child.size.y;
-            cells.push_back({height,placeholders[i].columnSpan});
+        }
+        if (std::ranges::any_of(m.children,[](const auto& child) { return child.widthSensitive; })) {
+            const auto tracks = grid(bounds,cells,o);
+            for (std::size_t i=0;i<m.children.size();++i)
+                if (const auto& child = m.children[i]; child.widthSensitive)
+                    cells[i].height = responsiveHeight(*child.source,{tracks.items[i].width(),bounds.height()});
         }
         const auto placed=grid(bounds,cells,o);
         for (std::size_t i=0;i<m.children.size();++i)
@@ -235,4 +234,4 @@ void layoutTree(const LayoutNode& root, Rect bounds, LayoutWorkspace& workspace,
         throw;
     }
 }
-} // namespace aurelia::layout
+} // namespace Aurelia::Layout

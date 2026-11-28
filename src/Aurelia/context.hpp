@@ -26,10 +26,11 @@
 
 struct ImGuiWindow;
 
-namespace aurelia {
+namespace Aurelia {
 
 // One instance per independent Aurelia state domain. Use on the host UI thread.
 class AureliaContext;
+namespace Extensions::Inspector { class Capture; }
 
 struct FrameInfo {
     ImVec2 displaySize, framebufferScale;
@@ -130,6 +131,7 @@ public:
     void beginFrame();
     [[nodiscard]] ImDrawList& drawList() const;
     [[nodiscard]] FrameInfo frameInfo() const;
+    void setInspector(Extensions::Inspector::Capture*);
     [[nodiscard]] WindowInfo currentWindow() const;
     [[nodiscard]] ImVec2 mousePosition() const;
     [[nodiscard]] ImVec2 mouseDelta() const;
@@ -201,7 +203,7 @@ public:
         return WindowScope(*this,id,options);
     }
     [[nodiscard]] WindowScope window(const char* id) {
-        if (dockSpaceOpen_) return appWindow(id);
+        if (windows_.dockSpaceOpen) return appWindow(id);
         return window(id,WindowOptions{.size={480,320}});
     }
     [[nodiscard]] WindowScope appWindow(const char* title, const AppWindowOptions& options = {}) {
@@ -336,7 +338,7 @@ public:
     [[nodiscard]] Scope row(FlowOptions options = {});
     [[nodiscard]] Scope column(FlowOptions options = {});
     [[nodiscard]] Scope grid(SlotGridOptions options);
-    [[nodiscard]] Scope measured(const layout::TreeResult& result);
+    [[nodiscard]] Scope measured(const Layout::TreeResult& result);
     [[nodiscard]] Scope cell(std::size_t index);
 
     template<class T, std::invocable F> void id(T&& value,F&& body) {
@@ -374,7 +376,7 @@ public:
     template<std::invocable F> void grid(SlotGridOptions options,F&& body) {
         if (auto scope = grid(options); scope) std::invoke(std::forward<F>(body));
     }
-    template<std::invocable F> void measured(const layout::TreeResult& layout,F&& body) {
+    template<std::invocable F> void measured(const Layout::TreeResult& layout,F&& body) {
         if (auto scope = measured(layout); scope) std::invoke(std::forward<F>(body));
     }
     template<std::invocable F> void cell(std::size_t index,F&& body) {
@@ -401,7 +403,7 @@ public:
     [[nodiscard]] Widget Draw(const char* key, const Geometry& geometry, Paint paint, Extras... extras) {
         requireFrame();
         if (GetContext() != this) throw std::logic_error("Aurelia: inactive Draw context");
-        return aurelia::Draw<Spec>(key, geometry, paint, extras...);
+        return Aurelia::Draw<Spec>(key, geometry, paint, extras...);
     }
 
     // Must be inside an ImGui::Begin() window, or an already-open Aurelia panel.
@@ -499,9 +501,9 @@ public:
         std::array<int,32> localTable;
         const auto fitsLocal = items.size() <= 16;
         auto tableSize = std::bit_ceil((std::max)(std::size_t(2),items.size()*2));
-        if (!fitsLocal) selectScratch_.assign(tableSize,-1);
+        if (!fitsLocal) editing_.selectScratch.assign(tableSize,-1);
         else std::fill_n(localTable.begin(),tableSize,-1);
-        auto* table = fitsLocal ? localTable.data() : selectScratch_.data();
+        auto* table = fitsLocal ? localTable.data() : editing_.selectScratch.data();
         for (std::size_t i = 0; i < items.size(); ++i) {
             const auto& item = items[i];
             auto slot = std::hash<T>{}(item.value) & (tableSize-1);
@@ -526,7 +528,7 @@ public:
         return select(label,value,std::span<const SelectItem<T>>(items),options);
     }
 
-    [[nodiscard]] bool isCapturingKeybind() const noexcept { return capturingKeybind_ != 0; }
+    [[nodiscard]] bool isCapturingKeybind() const noexcept { return editing_.capturingKeybind != 0; }
     void notify(std::string_view text, float seconds = 2.0f);
     void notify(std::string_view text, float seconds, ToastTone tone);
     void drawNotifications(Rect viewport);
@@ -546,7 +548,7 @@ public:
     [[nodiscard]] const AnimationStore& animations() const noexcept { return animations_; }
     // Pure popup lifecycle for custom painters; does not call ImGui::OpenPopup,
     // manage focus or render an exiting popup. At most once per ID per frame.
-    [[nodiscard]] popup::Motion popupMotion(WidgetID id, bool wantsOpen,
+    [[nodiscard]] Popup::Motion popupMotion(WidgetID id, bool wantsOpen,
                                             float durationSeconds = 0.16f) {
         requireFrame();
         return popupMotions_.update(id.value, wantsOpen, durationSeconds, theme_.motion.enabled);
@@ -633,6 +635,9 @@ private:
     Response buttonItem(const char*, ButtonOptions, float leadingWidth, Rect* drawnBounds);
     [[nodiscard]] Rect iconBounds(ImVec2 size);
     std::shared_ptr<void> lifetime_;
+    Extensions::Inspector::Capture* inspector_ = nullptr;
+    void inspectItem(std::string_view, Rect, const Response&) const noexcept;
+    void inspectWindow(ImGuiWindow*, std::string_view label = {}) const noexcept;
     std::shared_ptr<SvgCache> svg_;
     void (*discardSvgFrame_)(SvgCache&, int) noexcept = nullptr;
     std::unique_ptr<ScopedState> scoped_;
@@ -665,18 +670,11 @@ private:
     ImGuiWindow* windowOwner_ = nullptr;
     std::uint64_t scopeSerial_ = 0, windowSerial_ = 0;
     struct WindowDragState { ImVec2 position{}; ImVec2 size{}; bool dragging = false; std::uint64_t lastSeen = 0; ImVec2 grabOffset{}; };
-    std::unordered_map<std::string, WindowDragState> windowDragStates_{};
-    std::unordered_map<ImGuiID,bool> windowVisibility_;
-    std::unordered_map<ImGuiID,unsigned> windowGeometryOptOut_;
-    std::string windowLabel_;
     struct CornerResize {
         ImGuiID window = 0, grip = 0;
         ImVec2 position{}, size{}, mouse{};
         bool left = false;
     };
-    CornerResize cornerResize_;
-    bool dockSpaceOpen_ = false;
-    ImGuiID dockRegion_ = 0;
     struct PanelScrollState {
         float target = 0.0f;
         float opacity = 0.0f;
@@ -701,23 +699,10 @@ private:
         std::uint64_t lastSeen = 0;
     };
     [[nodiscard]] const ScrollAreaState& currentScrollArea() const;
-    std::unordered_map<ImGuiID,ScrollAreaState> scrollAreas_;
-    std::unordered_map<ImGuiID, PanelScrollState> panelScrollStates_{};
-    std::vector<PanelScrollFrame> panelScrollFrames_{};
     struct ItemSnapshot;
     std::unique_ptr<ItemSnapshot> lastItem_;
-    struct DragEdit { ImGuiID id = 0; float first = 0, second = 0; bool cancelled = false; std::uint64_t seen = 0; } dragEdit_;
-    std::vector<int> selectScratch_;
-    ImGuiID activeSelect_ = 0;
-    std::uint64_t selectFrame_ = 0;
-    ImGuiID capturingKeybind_ = 0;
-    bool keybindSeenThisFrame_ = false;
-    ImGuiID rangeActiveId_ = 0;
-    ImGuiID rangeKeyboardId_ = 0;
-    controls::Handle rangeActiveHandle_ = controls::Handle::Low;
+    struct DragEdit { ImGuiID id = 0; float first = 0, second = 0; bool cancelled = false; std::uint64_t seen = 0; };
     struct NumericEdit { std::string text; bool wasActive = false; std::uint64_t lastSeen = 0; };
-    std::uint64_t numericFrame_ = 0;
-    std::unordered_map<ImGuiID, NumericEdit> numericEdits_{};
     struct FrameWidgetIds;
     std::unique_ptr<FrameWidgetIds> frameWidgetIds_;
     float scale_ = 1.0f;
@@ -727,19 +712,45 @@ private:
     RendererRegistry renderers_ = makeDefaultRenderers();
     bool painting_ = false;
     AnimationStore animations_{};
-    popup::MotionStore popupMotions_{};
-    ImGuiID colorHueOwner_ = 0;
-    float colorHue_ = 0;
-    std::string colorHex_;
-    bool colorHexActive_ = false;
+    Popup::MotionStore popupMotions_{};
+    struct WindowState {
+        std::unordered_map<std::string, WindowDragState> windowDragStates{};
+        std::unordered_map<ImGuiID,bool> windowVisibility;
+        std::unordered_map<ImGuiID,unsigned> windowGeometryOptOut;
+        std::string windowLabel;
+        CornerResize cornerResize;
+        bool dockSpaceOpen = false;
+        ImGuiID dockRegion = 0;
+    } windows_;
+    struct ScrollState {
+        std::unordered_map<ImGuiID,ScrollAreaState> scrollAreas;
+        std::unordered_map<ImGuiID, PanelScrollState> panelScrollStates{};
+        std::vector<PanelScrollFrame> panelScrollFrames{};
+    } scroll_;
+    struct ControlState {
+        DragEdit dragEdit;
+        std::vector<int> selectScratch;
+        ImGuiID activeSelect = 0;
+        std::uint64_t selectFrame = 0;
+        ImGuiID capturingKeybind = 0;
+        bool keybindSeenThisFrame = false;
+        ImGuiID rangeActiveId = 0;
+        ImGuiID rangeKeyboardId = 0;
+        Controls::Handle rangeActiveHandle = Controls::Handle::Low;
+        std::unordered_map<ImGuiID, NumericEdit> numericEdits{};
+        ImGuiID colorHueOwner = 0;
+        float colorHue = 0;
+        std::string colorHex;
+        bool colorHexActive = false;
+    } editing_;
     ToastManager notifications_{};
 };
 
 using Context = AureliaContext;
 
-} // namespace aurelia
+} // namespace Aurelia
 
-namespace aurelia {
+namespace Aurelia {
 // Convenience form uses the currently active AureliaContext.
 template<class Method, class T>
 [[nodiscard]] T Animate(const Widget& widget, std::string_view property, T target,
@@ -755,4 +766,4 @@ template<class Method, class T>
     if (!context) throw std::logic_error("Aurelia: Animate requires an active context");
     return context->animate<Method>(id,property,target,config);
 }
-} // namespace aurelia
+} // namespace Aurelia

@@ -6,7 +6,7 @@
 #endif
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi.h>
+#include <dxgi1_5.h>
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
@@ -15,13 +15,13 @@
 #include <Aurelia/Renderer/D3D11/effect_backend.hpp>
 #include "demo_ui.hpp"
 #include "backdrop.hpp"
-#ifdef AURELIA_EXAMPLE_SVG
 #include "svg_gallery.hpp"
 #include <Aurelia/Extensions/SVG/D3D11/texture.hpp>
 #include <optional>
-#endif
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <utility>
 #include <cstdint>
 #include <cmath>
 #include <cfloat>
@@ -40,6 +40,83 @@ ID3D11DeviceContext* deviceContext = nullptr;
 IDXGISwapChain* swapChain = nullptr;
 ID3D11RenderTargetView* mainRtv = nullptr;
 UINT pendingWidth = 0, pendingHeight = 0;
+UINT swapFlags = 0;
+HANDLE frameReady = nullptr;
+bool tearingSupported = false;
+bool modalSizing = false;
+constexpr UINT_PTR redrawTimer = 1;
+const std::function<void()>* redraw = nullptr;
+bool recordInput = false;
+struct InputStamp { LONGLONG dispatched = 0, posted = 0; };
+InputStamp newestInput;
+LONGLONG telemetryFrequency = 0;
+Aurelia::Renderer::Extent renderSize{};
+
+LONGLONG qpc() {
+    LARGE_INTEGER counter{};
+    QueryPerformanceCounter(&counter);
+    return counter.QuadPart;
+}
+
+// Profiling is opt-in. Never wait for a timestamp in the render loop.
+class GpuTiming {
+public:
+    bool open() {
+        output_.open("aurelia-gpu-timing.csv");
+        if (!output_) return false;
+        output_ << "frame,gpu_ms\n";
+        for (auto& sample : samples_)
+            if (!create(D3D11_QUERY_TIMESTAMP_DISJOINT,sample.frequency) ||
+                !create(D3D11_QUERY_TIMESTAMP,sample.first) ||
+                !create(D3D11_QUERY_TIMESTAMP,sample.last)) return false;
+        return true;
+    }
+    void begin(long frame) {
+        collect();
+        auto& sample = samples_[frame % samples_.size()];
+        if (sample.pending) return;
+        sample.frame = frame;
+        active_ = &sample;
+        deviceContext->Begin(sample.frequency.Get());
+        deviceContext->End(sample.first.Get());
+    }
+    void end() {
+        if (!active_) return;
+        deviceContext->End(active_->last.Get());
+        deviceContext->End(active_->frequency.Get());
+        active_->pending = true;
+        active_ = nullptr;
+    }
+    void collect() {
+        for (auto& sample : samples_) {
+            if (!sample.pending) continue;
+            D3D11_QUERY_DATA_TIMESTAMP_DISJOINT frequency{};
+            UINT64 first = 0, last = 0;
+            if (!read(sample.frequency,frequency) || !read(sample.first,first) || !read(sample.last,last)) continue;
+            sample.pending = false;
+            if (!frequency.Disjoint && frequency.Frequency && last >= first)
+                output_ << sample.frame << ',' << (double(last-first)*1000.0/frequency.Frequency) << '\n';
+        }
+    }
+private:
+    using Query = Microsoft::WRL::ComPtr<ID3D11Query>;
+    struct Sample {
+        Query frequency, first, last;
+        long frame = 0;
+        bool pending = false;
+    };
+    static bool create(D3D11_QUERY kind, Query& query) {
+        const D3D11_QUERY_DESC description{kind,0};
+        return SUCCEEDED(device->CreateQuery(&description,query.GetAddressOf()));
+    }
+    template<class T>
+    static bool read(const Query& query, T& data) {
+        return deviceContext->GetData(query.Get(),&data,sizeof(data),D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+    }
+    std::array<Sample,32> samples_{};
+    Sample* active_ = nullptr;
+    std::ofstream output_;
+};
 
 void releaseRenderTarget() {
     if (mainRtv) { mainRtv->Release(); mainRtv = nullptr; }
@@ -48,6 +125,9 @@ void releaseRenderTarget() {
 bool createRenderTarget() {
     ID3D11Texture2D* backBuffer = nullptr;
     if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer)))) return false;
+    D3D11_TEXTURE2D_DESC description{};
+    backBuffer->GetDesc(&description);
+    renderSize = {description.Width,description.Height};
     const HRESULT result = device->CreateRenderTargetView(backBuffer, nullptr, &mainRtv);
     backBuffer->Release();
     return SUCCEEDED(result);
@@ -55,12 +135,60 @@ bool createRenderTarget() {
 
 void cleanupDevice() {
     releaseRenderTarget();
+    if (frameReady) { CloseHandle(frameReady); frameReady = nullptr; }
+    swapFlags = 0;
+    tearingSupported = false;
     if (swapChain) { swapChain->Release(); swapChain = nullptr; }
     if (deviceContext) { deviceContext->Release(); deviceContext = nullptr; }
     if (device) { device->Release(); device = nullptr; }
 }
 
-bool createDevice(HWND hwnd, bool warp) {
+bool createDevice(HWND hwnd, bool warp, bool legacy, bool waitable) {
+    using Microsoft::WRL::ComPtr;
+    const auto driver = warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE;
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
+    if (!legacy && SUCCEEDED(D3D11CreateDevice(nullptr,driver,nullptr,0,levels,2,D3D11_SDK_VERSION,
+                                              &device,nullptr,&deviceContext))) {
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        ComPtr<IDXGIFactory2> factory;
+        if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(dxgi.GetAddressOf()))) &&
+            SUCCEEDED(dxgi->GetAdapter(adapter.GetAddressOf())) &&
+            SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())))) {
+            ComPtr<IDXGIFactory5> factory5;
+            BOOL supported = FALSE;
+            if (SUCCEEDED(factory.As(&factory5)))
+                factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,&supported,sizeof(supported));
+            DXGI_SWAP_CHAIN_DESC1 description{};
+            description.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            description.SampleDesc.Count = 1;
+            description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            description.BufferCount = 2;
+            description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            description.Flags = supported ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+            ComPtr<IDXGISwapChain1> flip;
+            if (waitable) description.Flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+            HRESULT made = factory->CreateSwapChainForHwnd(device,hwnd,&description,nullptr,nullptr,flip.GetAddressOf());
+            if (FAILED(made) && waitable) {
+                description.Flags &= ~DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+                made = factory->CreateSwapChainForHwnd(device,hwnd,&description,nullptr,nullptr,flip.ReleaseAndGetAddressOf());
+            }
+            if (SUCCEEDED(made)) {
+                swapFlags = description.Flags;
+                tearingSupported = supported != FALSE;
+                if (swapFlags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
+                    ComPtr<IDXGISwapChain2> pacing;
+                    if (SUCCEEDED(flip.As(&pacing)) && SUCCEEDED(pacing->SetMaximumFrameLatency(1)))
+                        frameReady = pacing->GetFrameLatencyWaitableObject();
+                }
+                factory->MakeWindowAssociation(hwnd,DXGI_MWA_NO_ALT_ENTER);
+                swapChain = flip.Detach();
+                if (createRenderTarget()) return true;
+            }
+        }
+        cleanupDevice();
+    }
+
     DXGI_SWAP_CHAIN_DESC desc{};
     desc.BufferCount = 2;
     desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -69,10 +197,9 @@ bool createDevice(HWND hwnd, bool warp) {
     desc.SampleDesc.Count = 1;
     desc.Windowed = TRUE;
     desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
     D3D_FEATURE_LEVEL createdLevel{};
     const HRESULT result = D3D11CreateDeviceAndSwapChain(
-        nullptr, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2,
+        nullptr, driver, nullptr, 0, levels, 2,
         D3D11_SDK_VERSION, &desc, &swapChain, &device, &createdLevel, &deviceContext);
     if (FAILED(result)) { cleanupDevice(); return false; }
     if (!createRenderTarget()) { cleanupDevice(); return false; }
@@ -124,7 +251,7 @@ bool saveCapture() {
 }
 
 // Read back the blurred impulse and check that it spreads to neighboring pixels.
-bool blurReadbackSmoke(aurelia::effects::d3d11::BlurResources& blur,
+bool blurReadbackSmoke(Aurelia::Renderer::D3D11::BlurResources& blur,
                        std::string& error) {
     constexpr UINT width = 17;
     std::array<std::uint32_t, width * width> image{};
@@ -174,7 +301,7 @@ bool blurReadbackSmoke(aurelia::effects::d3d11::BlurResources& blur,
     };
     const unsigned center = pixel(8,8), neighbor = pixel(9,8), outside = pixel(0,0);
     deviceContext->Unmap(readback.Get(),0);
-    const auto weights = aurelia::effects::gaussianWeights(3.0f);
+    const auto weights = Aurelia::Renderer::gaussianWeights(3.0f);
     const auto expected = static_cast<int>(std::lround(255.0f*weights[0]*weights[0]));
     if (center == 0 || neighbor == 0 || outside != 0 ||
         std::abs(static_cast<int>(center)-expected)>4) {
@@ -186,12 +313,39 @@ bool blurReadbackSmoke(aurelia::effects::d3d11::BlurResources& blur,
 
 LRESULT WINAPI windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     // The platform backend must receive input before the application's handler.
-    if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam))
-        return true;
+    if (recordInput && (msg == WM_MOUSEMOVE || msg == WM_NCMOUSEMOVE || msg == WM_MOUSEWHEEL ||
+                        msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_KEYDOWN)) {
+        const auto now = qpc();
+        // The Win32 queue timestamp is millisecond resolution. SendMessage paths
+        // can have no matching queued event, so treat obviously stale ages as absent.
+        const auto age = GetTickCount() - static_cast<DWORD>(GetMessageTime());
+        newestInput = {now,age <= 2000 ? now - telemetryFrequency*age/1000 : 0};
+    }
+    if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(hwnd,msg,wparam,lparam)) return true;
     switch (msg) {
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
         info->ptMinTrackSize = {760, 480};
+        return 0;
+    }
+    case WM_ENTERSIZEMOVE:
+        modalSizing = true;
+        SetTimer(hwnd,redrawTimer,10,nullptr);
+        return 0;
+    case WM_EXITSIZEMOVE:
+        KillTimer(hwnd,redrawTimer);
+        modalSizing = false;
+        return 0;
+    case WM_TIMER:
+        if (wparam == redrawTimer && modalSizing && redraw) {
+            if (!frameReady || WaitForSingleObject(frameReady,0) == WAIT_OBJECT_0) (*redraw)();
+            return 0;
+        }
+        break;
+    case WM_DPICHANGED: {
+        const auto& rect = *reinterpret_cast<const RECT*>(lparam);
+        SetWindowPos(hwnd,nullptr,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
+                     SWP_NOACTIVATE | SWP_NOZORDER);
         return 0;
     }
     case WM_SIZE:
@@ -223,24 +377,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     const bool captureMode = has(L"--capture");
     const bool pipelineHud = has(L"--pipeline-hud");
     const int captureAt = static_cast<int>((std::clamp)(number(L"--frame=",45),1L,180L));
-    const int capturePage = has(L"--workspace") ? 11 :
-        static_cast<int>((std::clamp)(number(L"--page=",0),0L,11L));
+    const int capturePage = has(L"--workspace") ? 11 : has(L"--productivity") ? 12 :
+        static_cast<int>((std::clamp)(number(L"--page=",0),0L,12L));
     const float uiScale = static_cast<float>((std::clamp)(number(L"--dpi=",100),80L,200L))/100.0f;
     const bool compact = has(L"--compact");
     int windowWidth = compact ? 860 : 1150;
     int windowHeight = compact ? 620 : 740;
-#ifdef AURELIA_EXAMPLE_SVG
     const bool showSvg = has(L"--svg-gallery");
     if (showSvg && captureMode && !compact) {
         windowWidth = (std::max)(windowWidth, static_cast<int>(1120 * uiScale));
         windowHeight = (std::max)(windowHeight, static_cast<int>(620 * uiScale));
     }
-#endif
     const bool hover = has(L"--hover") || has(L"--pressed");
     const bool pressed = has(L"--pressed");
     const bool scrollCapture = has(L"--scroll");
     const bool smokeMode = commandLine && std::wcsstr(commandLine, L"--smoke") != nullptr;
     const bool blurEnabled = !commandLine || !std::wcsstr(commandLine,L"--no-blur");
+    ImGui_ImplWin32_EnableDpiAwareness();
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_CLASSDC;
@@ -251,28 +404,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"Aurelia Component Gallery", WS_OVERLAPPEDWINDOW,
                               100, 100, windowWidth, windowHeight, nullptr, nullptr, instance, nullptr);
     if (!hwnd) { UnregisterClassW(wc.lpszClassName, instance); return 1; }
-    if (!createDevice(hwnd, has(L"--warp"))) {
+    if (!createDevice(hwnd,has(L"--warp"),has(L"--legacy-swap-chain"),!has(L"--no-frame-wait"))) {
         DestroyWindow(hwnd);
         UnregisterClassW(wc.lpszClassName, instance);
         return 1;
     }
     // Draw the scene before ImGui so it can serve as the blurred backdrop.
-    aurelia::effects::d3d11::BlurResources blurResources;
+    Aurelia::Renderer::D3D11::BlurResources blurResources;
     DemoBackdrop scene;
     std::string effectError;
     bool shadersReady = blurEnabled && blurResources.initialize(
-        device, aurelia::effects::d3d11::executableShaderPath(), effectError);
+        device, Aurelia::Renderer::D3D11::executableShaderPath(), effectError);
     if (blurEnabled && !shadersReady) OutputDebugStringA(effectError.c_str());
     if (smokeMode && blurEnabled) {
         std::string error;
-        const auto plan = aurelia::effects::makeBlurPlan(
-            {800, 600}, {aurelia::effects::BlurSource::Backdrop, {0, 0, 800, 600}});
+        const auto plan = Aurelia::Renderer::makeBlurPlan(
+            {800, 600}, {Aurelia::Renderer::BlurSource::Backdrop, {0, 0, 800, 600}});
         if (!shadersReady ||
             !blurResources.resize(plan.scratchSize, error) ||
             !blurResources.updateConstants(deviceContext, plan.scratchSize,
-                aurelia::effects::d3d11::Axis::Horizontal, 3.0f, error) ||
+                Aurelia::Renderer::D3D11::Axis::Horizontal, 3.0f, error) ||
             !blurResources.updateConstants(deviceContext, plan.scratchSize,
-                aurelia::effects::d3d11::Axis::Vertical, 3.0f, error) ||
+                Aurelia::Renderer::D3D11::Axis::Vertical, 3.0f, error) ||
             !blurResources.ready() || !blurResources.target(0) || !blurResources.target(1) ||
             !blurResources.source(0) || !blurResources.source(1)) {
             OutputDebugStringA(shadersReady ? error.c_str() : effectError.c_str());
@@ -320,7 +473,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     }
 
     IMGUI_CHECKVERSION();
-    aurelia::AureliaContext ui;
+    Aurelia::AureliaContext ui;
     ui.initialize();
     ImGui::SetCurrentContext(ui.imguiContext());
     ImGui::StyleColorsDark();
@@ -343,7 +496,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                                    ui.fonts().loadSystemFonts(*ImGui::GetIO().Fonts);
     (void)loadedSystemFonts; // Falls back to ImGui's default font if Segoe UI is absent.
     // Merge an installed font without redistributing it. The atlas owns the result.
-    if (ImFont* body = ui.fonts().get(aurelia::FontRole::Body)) {
+    if (ImFont* body = ui.fonts().get(Aurelia::FontRole::Body)) {
         wchar_t windows[MAX_PATH]{};
         if (const UINT length = GetWindowsDirectoryW(windows,MAX_PATH); length > 0 && length < MAX_PATH) {
             const auto font = std::filesystem::path(windows) / "Fonts" / "meiryo.ttc";
@@ -370,21 +523,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
 
     int smokeExitCode = 0;
     {
-        aurelia::Theme demoTheme = ui.theme();
+        Aurelia::Theme demoTheme = ui.theme();
         demoTheme.colors.panel = IM_COL32(21, 25, 40, 225);
         ui.setTheme(demoTheme);
         DemoUI demo;
-#ifdef AURELIA_EXAMPLE_SVG
         std::optional<SvgGallery> svgGallery;
-        if (showSvg) {
-            ui.setScale(uiScale);
-            ui.svg().setTextureBackend(svgTextureBackend(device));
-            svgGallery.emplace(ui);
-        }
-#endif
-        const auto theme = has(L"--light") ? aurelia::ThemePreset::ModernLight :
-            has(L"--minimal") ? aurelia::ThemePreset::Minimal :
-            has(L"--glass") ? aurelia::ThemePreset::Glass : aurelia::ThemePreset::ModernDark;
+        demo.requestSvg(showSvg);
+        demo.requestInspector(has(L"--inspector"));
+        const auto theme = has(L"--light") ? Aurelia::ThemePreset::ModernLight :
+            has(L"--minimal") ? Aurelia::ThemePreset::Minimal :
+            has(L"--glass") ? Aurelia::ThemePreset::Glass : Aurelia::ThemePreset::ModernDark;
         demo.configureShowcase(capturePage,theme,uiScale,has(L"--workbench"),blurEnabled);
         const int auditControl = captureMode ? static_cast<int>(number(L"--audit-control=",0)) : 0;
         if (auditControl) demo.captureControls(auditControl);
@@ -393,78 +541,129 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         bool running = true;
         int smokeFrames = 0;
         int captureFrame = 0;
-        while (running) {
-            MSG msg{};
-            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-                if (msg.message == WM_QUIT) running = false;
+        const auto timingFrames = (std::max)(0L,number(L"--timing-frames=",0));
+        std::ofstream timing;
+        LARGE_INTEGER frequency{};
+        QueryPerformanceFrequency(&frequency);
+        if (timingFrames) {
+            timing.open("aurelia-timing.csv");
+            if (timing) timing << "frame,cpu_to_present_ms,submit_interval_ms,present_ms,input_dispatch_to_present_ms,input_message_to_present_ms,modal,blur,vsync,vertices,indices,viewports,result\n";
+            else { smokeExitCode = 13; running = false; }
+        }
+        recordInput = timing.is_open();
+        telemetryFrequency = frequency.QuadPart;
+        std::optional<GpuTiming> gpuTiming;
+        if (recordInput) {
+            gpuTiming.emplace();
+            if (!gpuTiming->open()) gpuTiming.reset();
+        }
+        LONGLONG lastPresent = 0;
+        long samples = 0;
+        bool inFrame = false;
+        bool occluded = false;
+        bool backdropReady = false;
+        ULONGLONG retryResize = 0;
+        const auto milliseconds = [&](LONGLONG ticks) { return double(ticks)*1000.0/frequency.QuadPart; };
+        const auto fail = [&](int code, const char* message) {
+            OutputDebugStringA(message);
+            if (smokeMode) std::fprintf(stderr,"%s\n",message);
+            smokeExitCode = code;
+            running = false;
+        };
+        const std::function<void()> renderOnce = [&] {
+            if (!running || inFrame || IsIconic(hwnd)) return;
+            struct FrameGuard {
+                bool& flag;
+                explicit FrameGuard(bool& value) : flag(value) { flag = true; }
+                ~FrameGuard() { flag = false; }
+            } guard(inFrame);
+            const LONGLONG start = recordInput ? qpc() : 0;
+            if (occluded) {
+                const auto test = swapChain->Present(0,DXGI_PRESENT_TEST);
+                if (test == DXGI_STATUS_OCCLUDED) return;
+                if (FAILED(test)) { fail(3,"Aurelia: Present test failed"); return; }
+                occluded = false;
             }
-            if (!running) break;
-            if (IsIconic(hwnd)) { Sleep(10); continue; }
-            if (pendingWidth != 0 && pendingHeight != 0) {
+            if (pendingWidth && pendingHeight && GetTickCount64() >= retryResize) {
                 deviceContext->OMSetRenderTargets(0, nullptr, nullptr);
                 ID3D11ShaderResourceView* empty = nullptr;
                 deviceContext->PSSetShaderResources(0, 1, &empty);
                 releaseRenderTarget();
+                const UINT width = pendingWidth, height = pendingHeight;
                 const HRESULT resized = swapChain->ResizeBuffers(
-                    0, pendingWidth, pendingHeight, DXGI_FORMAT_UNKNOWN, 0);
-                pendingWidth = pendingHeight = 0;
-                if (SUCCEEDED(resized)) createRenderTarget();
+                    0, width, height, DXGI_FORMAT_UNKNOWN, swapFlags);
+                if (SUCCEEDED(resized)) {
+                    if (pendingWidth == width && pendingHeight == height) pendingWidth = pendingHeight = 0;
+                } else {
+                    if (FAILED(device->GetDeviceRemovedReason())) {
+                        fail(11,"Aurelia: device lost during resize");
+                        return;
+                    }
+                    OutputDebugStringA("Aurelia: resize failed; keeping the old target and retrying");
+                    retryResize = GetTickCount64()+120;
+                }
             }
             if (!mainRtv) createRenderTarget();
-            if (!mainRtv) { Sleep(10); continue; }
+            if (!mainRtv) { fail(11,"Aurelia: render target could not be created"); return; }
+            const float effectiveScale = has(L"--dpi=") ? uiScale : ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
+            demo.setScale(effectiveScale);
             demo.updateWorkspace(ui);
+            if (demo.wantsSvg() && !svgGallery) {
+                ui.svg().setTextureBackend(Aurelia::Extensions::SVG::D3D11::textureBackend(device));
+                svgGallery.emplace(ui);
+            }
+            const bool renderSvg = svgGallery && demo.wantsSvg();
+            if (renderSvg) {
+                ui.setScale(effectiveScale);
+                ImGui::GetStyle().FontScaleDpi=effectiveScale;
+            }
 
             if (demo.blurEnabled() != previousBlur) {
                 previousBlur = demo.blurEnabled();
                 if (previousBlur) {
                     shadersReady = blurResources.initialize(device,
-                        aurelia::effects::d3d11::executableShaderPath(),effectError);
+                        Aurelia::Renderer::D3D11::executableShaderPath(),effectError);
                     if (!shadersReady) OutputDebugStringA(effectError.c_str());
                 } else {
                     shadersReady = false;
                     blurResources.release();
                     scene.reset();
+                    backdropReady = false;
                 }
             }
 
-            // Capture the scene before drawing any ImGui windows.
-            ID3D11Texture2D* frameBuffer = nullptr;
-            if (shadersReady && FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&frameBuffer)))) {
-                if (smokeMode) { smokeExitCode = 6; break; }
-                Sleep(10); continue;
-            }
-            D3D11_TEXTURE2D_DESC frameDesc{};
-            if (frameBuffer) frameBuffer->GetDesc(&frameDesc);
-            const aurelia::effects::Extent screenSize{frameDesc.Width,frameDesc.Height};
+            if (gpuTiming) gpuTiming->begin(samples);
             const float clearColor[] = {0.045f, 0.060f, 0.087f, 1.0f};
             deviceContext->OMSetRenderTargets(1, &mainRtv, nullptr);
-            deviceContext->ClearRenderTargetView(mainRtv, clearColor);
             bool blurSuccessful = false;
             if (shadersReady) {
-                blurSuccessful = scene.resize(device, screenSize, effectError) &&
-                    blurResources.drawScene(deviceContext, scene.source(), mainRtv,
-                                            screenSize, effectError) &&
-                    blurResources.captureAndBlur(deviceContext, frameBuffer, screenSize,
-                                                 3.0f, 2, effectError);
+                if (!backdropReady && scene.resize(device,DemoBackdrop::rasterSize,effectError))
+                    backdropReady = blurResources.execute(deviceContext,scene.source(),DemoBackdrop::rasterSize,
+                                                          3.0f,2,effectError);
+                blurSuccessful = backdropReady && blurResources.drawSceneScaled(
+                    deviceContext,scene.source(),mainRtv,DemoBackdrop::rasterSize,renderSize,effectError);
                 if (!blurSuccessful) OutputDebugStringA(effectError.c_str());
             }
-            if (frameBuffer) frameBuffer->Release();
-            if (smokeMode && blurEnabled && !blurSuccessful) { smokeExitCode = 7; break; }
+            if (!blurSuccessful) deviceContext->ClearRenderTargetView(mainRtv,clearColor);
+            if (smokeMode && blurEnabled && !blurSuccessful) {
+                fail(7,"Aurelia: background and blur failed");
+                return;
+            }
 
+            int vertices = 0, indices = 0;
+            InputStamp submittedInput{};
+            int viewportCount = 1;
             const ImTextureID blurred = blurSuccessful
                 ? static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(blurResources.output())) : 0;
             ui.renderFrame([&] {
                 ImGui_ImplDX11_NewFrame();
                 ImGui_ImplWin32_NewFrame();
+                if (recordInput) submittedInput = std::exchange(newestInput,InputStamp{});
                 if (!captureMode) return;
                 auto& io = ImGui::GetIO();
                 io.DeltaTime = 1.0f/60;
                 auto action = scrollCapture ? demo.pageCenter() : demo.actionCenter();
-#ifdef AURELIA_EXAMPLE_SVG
-                if (svgGallery) action = svgGallery->actionCenter();
-#endif
+                if (renderSvg) action = svgGallery->actionCenter();
                 io.AddMousePosEvent((hover || scrollCapture) && action.x > 0 ? action.x : -FLT_MAX,
                                     (hover || scrollCapture) && action.y > 0 ? action.y : -FLT_MAX);
                 if (scrollCapture && captureFrame == 8) io.AddMouseWheelEvent(0,-14.0f);
@@ -490,12 +689,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                     io.AddMouseButtonEvent(0,true);
                 if (captureFrame == 3 && (has(L"--popup") || has(L"--modal")))
                     demo.openCaptureOverlay(has(L"--modal"));
-            }, [&](aurelia::AureliaContext& frame) {
-#ifdef AURELIA_EXAMPLE_SVG
-                if (svgGallery) svgGallery->draw(frame);
-                else
-#endif
+            }, [&](Aurelia::AureliaContext& frame) {
+                if (renderSvg) {
+                    if (svgGallery->draw(frame)) demo.requestSvg(false);
+                } else {
                     demo.draw(frame,blurred);
+                }
+                if (has(L"--require-viewports") && frame.workspaceFeatures().multiViewport) {
+                    const float right = ImGui::GetMainViewport()->WorkSize.x;
+                    frame.appWindow("Secondary viewport smoke",
+                        {.position=ImVec2{right+36,48},.size={238,145},.dockable=false},[&] {
+                            frame.text("D3D11 platform window");
+                        });
+                }
                 if (pipelineHud) {
                     const auto info = frame.frameInfo();
                     char label[64];
@@ -506,10 +712,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                     frame.foreground().text({18,y+3},label,IM_COL32_WHITE);
                 }
             }, [&](ImDrawData& data) {
-                if (smokeMode && (!data.Valid || data.TotalVtxCount <= 0)) {
-                    smokeExitCode = 2;
-                    return;
-                }
+                if (!data.Valid) return;
+                vertices = data.TotalVtxCount;
+                indices = data.TotalIdxCount;
                 deviceContext->OMSetRenderTargets(1, &mainRtv, nullptr);
                 ImGui_ImplDX11_RenderDrawData(&data);
             });
@@ -517,22 +722,81 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
             if (ui.workspaceFeatures().multiViewport) {
                 ImGui::UpdatePlatformWindows();
                 ImGui::RenderPlatformWindowsDefault();
+                const auto& viewports = ImGui::GetPlatformIO().Viewports;
+                viewportCount = viewports.Size;
+                if (smokeMode || recordInput) {
+                    for (int i=1; i<viewports.Size; ++i) {
+                        const auto* data = viewports[i]->DrawData;
+                        if (data && data->Valid) {
+                            vertices += data->TotalVtxCount;
+                            indices += data->TotalIdxCount;
+                        }
+                    }
+                }
             }
 #endif
-#ifdef AURELIA_EXAMPLE_SVG
-            if (svgGallery) ui.svg().finishFrame();
-#endif
-            if (smokeExitCode) break;
+            if (gpuTiming) gpuTiming->end();
+            if (renderSvg) ui.svg().finishFrame();
+            if (smokeMode && smokeFrames >= 2 && (vertices <= 0 ||
+                (has(L"--require-viewports") && viewportCount < 2))) {
+                fail(2,"Aurelia: expected populated main or secondary draw data");
+                return;
+            }
+            if (smokeExitCode) { running = false; return; }
             if (captureMode && ++captureFrame >= captureAt) {
                 if (!saveCapture()) smokeExitCode = 10;
-                break;
+                running = false;
+                return;
             }
-            const HRESULT presentResult = swapChain->Present((smokeMode || captureMode) ? 0 : (demo.vsyncEnabled() ? 1 : 0), 0);
-            if (smokeMode) {
-                if (FAILED(presentResult)) { smokeExitCode = 3; break; }
-                if (++smokeFrames >= 3) break;
+            const UINT interval = !smokeMode && !captureMode && !modalSizing &&
+                                  !has(L"--vsync-off") && demo.vsyncEnabled() ? 1 : 0;
+            const UINT flags = !interval && tearingSupported ? DXGI_PRESENT_ALLOW_TEARING : 0;
+            const auto before = recordInput ? qpc() : 0;
+            const HRESULT result = swapChain->Present(interval,flags);
+            if (recordInput) {
+                const auto after = qpc();
+                timing << samples << ',' << milliseconds(before-start) << ','
+                       << (lastPresent ? milliseconds(before-lastPresent) : 0) << ','
+                       << milliseconds(after-before) << ',';
+                if (submittedInput.dispatched) timing << milliseconds(before-submittedInput.dispatched);
+                timing << ',';
+                if (submittedInput.posted) timing << milliseconds(before-submittedInput.posted);
+                timing << ',' << modalSizing << ',' << blurSuccessful << ',' << interval << ','
+                       << vertices << ',' << indices << ',' << viewportCount << ',' << result << '\n';
+                lastPresent = before;
+                if (++samples >= timingFrames) running = false;
             }
+            if (FAILED(result)) {
+                if (FAILED(device->GetDeviceRemovedReason()))
+                    fail(11,"Aurelia: D3D11 device lost during Present");
+                else
+                    fail(3,"Aurelia: Present failed");
+                return;
+            }
+            if (smokeMode && ++smokeFrames >= 3) running = false;
+            if (!smokeMode && !captureMode && result == DXGI_STATUS_OCCLUDED) occluded = true;
+        };
+        redraw = &renderOnce;
+        while (running) {
+            MSG msg{};
+            while (running && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) { running = false; break; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (!running) break;
+            if (IsIconic(hwnd) || occluded) {
+                MsgWaitForMultipleObjectsEx(0,nullptr,50,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            } else if (frameReady && !smokeMode && !captureMode) {
+                const auto ready = MsgWaitForMultipleObjectsEx(1,&frameReady,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+                if (ready == WAIT_OBJECT_0+1) continue;
+                if (ready != WAIT_OBJECT_0) { fail(12,"Aurelia: frame wait failed"); break; }
+            }
+            renderOnce();
         }
+        redraw = nullptr;
+        if (gpuTiming) gpuTiming->collect();
+        recordInput = false;
     }
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();

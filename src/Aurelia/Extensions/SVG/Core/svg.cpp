@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace aurelia {
+namespace Aurelia {
 namespace {
 
 constexpr std::size_t maxSourceBytes = 1024 * 1024;
@@ -337,10 +337,22 @@ void SvgCache::draw(ImDrawList& list, const SvgHandle& handle, Rect bounds, ImU3
     list.AddImage(ImTextureRef(texture->id), min, max, {0, 0}, {1, 1}, tint);
 }
 
+namespace {
+ImVec2 svgDensity(const ImGuiWindow* window) {
+#ifdef IMGUI_HAS_VIEWPORT
+    if (window && window->Viewport && window->Viewport != ImGui::GetMainViewport())
+        return window->Viewport->FramebufferScale;
+#else
+    (void)window;
+#endif
+    return ImGui::GetIO().DisplayFramebufferScale;
+}
+}
+
 void DrawView::svg(const SvgHandle& handle, Rect bounds, ImU32 tint) const {
     auto& list = native();
     if (context_->svg_)
-        context_->svg_->draw(list, handle, bounds, tint, ImGui::GetIO().DisplayFramebufferScale);
+        context_->svg_->draw(list, handle, bounds, tint, svgDensity(window_));
     else
         detail::validateRect(bounds);
 }
@@ -352,7 +364,7 @@ void DrawTo(ImDrawList& list, const SvgHandle& handle, Rect bounds, ImU32 tint) 
     if (!context->imgui_->WithinFrameScope)
         throw std::logic_error("Aurelia: SVG draw needs an active ImGui frame");
     if (context->svg_)
-        context->svg_->draw(list, handle, bounds, tint, ImGui::GetIO().DisplayFramebufferScale);
+        context->svg_->draw(list, handle, bounds, tint, svgDensity(ImGui::GetCurrentWindowRead()));
     else
         detail::validateRect(bounds);
 }
@@ -389,4 +401,4 @@ Response AureliaContext::iconButton(const char* label, const SvgHandle& handle, 
     return response;
 }
 
-} // namespace aurelia
+} // namespace Aurelia

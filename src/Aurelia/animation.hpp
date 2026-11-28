@@ -10,7 +10,8 @@
 #include <type_traits>
 #include <unordered_map>
 
-namespace aurelia {
+namespace Aurelia {
+namespace Extensions::Inspector { class Capture; }
 
 enum class Easing { Linear, InCubic, OutCubic, InOutCubic };
 [[nodiscard]] float ease(Easing easing, float t) noexcept;
@@ -52,6 +53,7 @@ public:
     [[nodiscard]] std::uint64_t frame() const noexcept { return frame_; }
     void clear() noexcept { states_.clear(); frame_=0; active_=false; }
 private:
+    friend class Extensions::Inspector::Capture;
     struct Key {
         ImGuiID id{};
         std::string property;
@@ -157,4 +159,4 @@ T AnimationStore::animate(WidgetID id, std::string_view property, T target,
         detail::setComponent(result,static_cast<int>(i),state.value[i]);
     return result;
 }
-} // namespace aurelia
+} // namespace Aurelia

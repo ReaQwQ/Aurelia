@@ -101,8 +101,57 @@ void setIO() {
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
 }
 
+void benchmarkProductivity(bool inspector) {
+    using namespace Aurelia;
+    Context ui;
+    ui.initialize();
+    ImGui::SetCurrentContext(ui.imguiContext());
+    setIO();
+    if (inspector) {
+        Extensions::Inspector::Capture capture;
+        for (const bool enabled : {false,true}) {
+            ui.setInspector(enabled ? &capture : nullptr);
+            measure(enabled ? "inspector_enabled_100" : "inspector_disabled_100",1000,[&](int) {
+                ui.renderFrame([]{},[&](Context& ui) {
+                    ui.appWindow("Inspected", {.size={800,500}}, [&] {
+                        for (std::uint64_t i=0; i<100; ++i) {
+                            auto id = ui.id(i);
+                            ui.button("Record");
+                        }
+                    });
+                },[](const ImDrawData&) {});
+            });
+        }
+        ui.setInspector(nullptr);
+        return;
+    }
+    Layout::VirtualRows fixed(1'000'000,20), variable(1'000'000,20);
+    for (int i=0; i<variable.size(); i+=100) variable.setExtent(i,28);
+    for (const bool varied : {false,true}) {
+        auto& rows = varied ? variable : fixed;
+        unsigned submitted = 0;
+        int vertices = 0, indices = 0;
+        measure(varied ? "virtual_variable_1m" : "virtual_fixed_1m",1000,[&](int frame) {
+            submitted=0;
+            ui.renderFrame([]{},[&](Context& ui) {
+                ui.appWindow("Records", {.size={540,420}}, [&] {
+                    if (auto pane = ui.scrollArea("Rows"); pane) {
+                        Layout::VirtualList(rows,{.overscan=3,.scrollToItem=
+                            frame >= 0 && frame % 32 == 0 ? std::optional<int>(frame*999) : std::nullopt},[&](int i) {
+                            ++submitted;
+                            ImGui::Text("Record %07d",i+1);
+                        });
+                    }
+                });
+            },[&](const ImDrawData& data) { vertices=data.TotalVtxCount; indices=data.TotalIdxCount; });
+        });
+        std::fprintf(stderr,"variable=%d rows=%u vertices=%d indices=%d\n",varied,submitted,vertices,indices);
+        if (!submitted || submitted > 100) throw std::runtime_error("Unexpected virtual submission count");
+    }
+}
+
 void benchmarkWorkspace() {
-    using namespace aurelia;
+    using namespace Aurelia;
     for (const bool docked : {false,true}) {
         if (docked && !Context::supportedWorkspaceFeatures().docking) continue;
         for (const int count : {1,4,16}) {
@@ -154,7 +203,7 @@ volatile float result;
 
 #ifdef AURELIA_BENCH_SVG
 void benchmarkSvg([[maybe_unused]] bool warp) {
-    using namespace aurelia;
+    using namespace Aurelia;
     struct Upload {
         SvgTextureBackend backend{};
         Measurement* measured = nullptr;
@@ -165,7 +214,7 @@ void benchmarkSvg([[maybe_unused]] bool warp) {
     if (FAILED(D3D11CreateDevice(nullptr, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE,
         nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, nullptr)))
         throw std::runtime_error("Could not create the SVG benchmark device");
-    upload.backend = svgTextureBackend(device.Get());
+    upload.backend = Aurelia::Extensions::SVG::D3D11::textureBackend(device.Get());
     std::fprintf(stderr,"svg_backend=%s\n",warp ? "d3d11_warp" : "d3d11_hardware");
     Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
     Microsoft::WRL::ComPtr<IDXGIAdapter> dxgiAdapter;
@@ -319,16 +368,16 @@ void benchmarkSvg([[maybe_unused]] bool warp) {
 }
 #endif
 
-aurelia::layout::LayoutNode deepTree() {
-    aurelia::layout::LayoutNode root{};
+Aurelia::Layout::LayoutNode deepTree() {
+    Aurelia::Layout::LayoutNode root{};
     root.id = 1;
-    root.kind = aurelia::layout::NodeKind::Column;
+    root.kind = Aurelia::Layout::NodeKind::Column;
     auto* node = &root;
     for (std::uint64_t i=2; i<=60; ++i) {
         node->children.resize(1);
         node = &node->children.front();
         node->id = i;
-        node->kind = aurelia::layout::NodeKind::Column;
+        node->kind = Aurelia::Layout::NodeKind::Column;
     }
     return root;
 }
@@ -336,7 +385,7 @@ aurelia::layout::LayoutNode deepTree() {
 void benchmarkLayout() {
     const auto root = deepTree();
     const auto layout = [&](int) {
-        result = static_cast<float>(aurelia::layout::layoutTree(root,{{0,0},{1280,720}}).nodes.size());
+        result = static_cast<float>(Aurelia::Layout::layoutTree(root,{{0,0},{1280,720}}).nodes.size());
     };
     measure("clock_empty_sample",2400,[](int) {});
     measure("layout_depth_60",2400,layout);
@@ -347,19 +396,19 @@ void benchmarkLayout() {
 #ifdef AURELIA_BENCH_PIPELINE
 void benchmarkPipeline() {
     const auto root = deepTree();
-    aurelia::layout::LayoutWorkspace workspace;
-    aurelia::layout::TreeResult geometry;
+    Aurelia::Layout::LayoutWorkspace workspace;
+    Aurelia::Layout::TreeResult geometry;
     measure("layout_depth_60_reused",2400,[&](int) {
-        aurelia::layout::layoutTree(root,{{0,0},{1280,720}},workspace,geometry);
+        Aurelia::Layout::layoutTree(root,{{0,0},{1280,720}},workspace,geometry);
         result = static_cast<float>(geometry.nodes.size());
     });
     measure("layout_depth_60_construct",2400,[](int) { result = static_cast<float>(deepTree().id); });
 
-    aurelia::AureliaContext ui;
+    Aurelia::AureliaContext ui;
     ui.initialize();
     ImGui::SetCurrentContext(ui.imguiContext());
     setIO();
-    const auto draw = [](aurelia::AureliaContext& frame) {
+    const auto draw = [](Aurelia::AureliaContext& frame) {
         frame.foreground().line({5,5},{200,200},IM_COL32_WHITE);
     };
     const auto submit = [](ImDrawData& data) { result = static_cast<float>(data.TotalVtxCount); };
@@ -383,8 +432,8 @@ void benchmarkPipeline() {
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
     std::vector<std::string> labels;
     for (int i=0; i<1000; ++i) labels.push_back("Widget " + std::to_string(i));
-    const aurelia::WindowOptions options{.bounds={{20,20},{880,44960}},.draggable=false};
-    const auto widgets = [&](aurelia::AureliaContext& frame) {
+    const Aurelia::WindowOptions options{.bounds={{20,20},{880,44960}},.draggable=false};
+    const auto widgets = [&](Aurelia::AureliaContext& frame) {
         frame.window("Paint isolation",options,[&] {
             frame.panel("Buttons",[&] {
                 for (const auto& label : labels) (void)frame.button(label.c_str());
@@ -392,7 +441,7 @@ void benchmarkPipeline() {
         });
     };
     measure("paint_stock_1000",480,[&](int) { ui.renderFrame([] {},widgets,submit); });
-    aurelia::RendererRegistry withoutPaint{};
+    Aurelia::RendererRegistry withoutPaint{};
     withoutPaint.button = [](auto&,const auto&) {};
     ui.overrideRenderers(withoutPaint);
     measure("paint_control_no_button_geometry_1000",480,[&](int) { ui.renderFrame([] {},widgets,submit); });
@@ -455,7 +504,7 @@ T readQuery(ID3D11DeviceContext* context, ID3D11Query* query) {
     }
 }
 void benchmarkGpu(const char* shader) {
-    using namespace aurelia::effects::d3d11;
+    using namespace Aurelia::Renderer::D3D11;
     using Microsoft::WRL::ComPtr;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -530,7 +579,7 @@ void benchmarkGpu(const char* shader) {
 #ifdef AURELIA_BENCH_NEXT
 namespace {
 void benchmarkNext() {
-    using namespace aurelia;
+    using namespace Aurelia;
     std::fprintf(stderr,"response_bytes=%zu\n",sizeof(Response));
     for (int mode=0;mode<3;++mode) {
         Context ui;
@@ -630,6 +679,11 @@ int main(int argc, char** argv) {
     std::fputs("allocation_counters=disabled\n",stderr);
 #endif
     std::puts("scenario,mean_us,median_us,p95_us,p99_us,allocations,bytes,samples,batch,warmup,stddev_us,timed_seconds,p90_us,min_us,max_us");
+    if (argc == 2 && (std::string_view(argv[1]) == "--virtual" || std::string_view(argv[1]) == "--inspector")) {
+        ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
+        benchmarkProductivity(std::string_view(argv[1]) == "--inspector");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--workspace") {
         ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
         benchmarkWorkspace();
@@ -672,19 +726,19 @@ int main(int argc, char** argv) {
 #endif
     for (int widgets : {100,500,1000,5000}) {
         for (bool moving : {false,true}) {
-            aurelia::AnimationStore store;
+            Aurelia::AnimationStore store;
             const auto name = std::string(moving ? "spring_moving_" : "spring_idle_") + std::to_string(widgets);
             measure(name.c_str(),1200,[&](int frame) {
                 store.beginFrame(1.0f/60);
                 float total = 0;
                 for (int i=0; i<widgets; ++i)
-                    total += store.animate<aurelia::Spring>(aurelia::WidgetID{static_cast<ImGuiID>(i+1)},
+                    total += store.animate<Aurelia::Spring>(Aurelia::WidgetID{static_cast<ImGuiID>(i+1)},
                         "long_named_animation_property", moving && (frame/30)%2 ? 1.0f : 0.0f);
                 result = total;
             });
         }
 
-        aurelia::AureliaContext ui;
+        Aurelia::AureliaContext ui;
         ui.initialize();
         ImGui::SetCurrentContext(ui.imguiContext());
         setIO();
@@ -702,7 +756,7 @@ int main(int argc, char** argv) {
                 ui.beginFrame();
                 for (int w=0; w<4; ++w) {
                     const auto title = std::array{"First","Second","Third","Fourth"}[w];
-                    aurelia::WindowOptions options{};
+                    Aurelia::WindowOptions options{};
                     const float x = static_cast<float>(w*310);
                     options.bounds = {{x,10},{x+300,bottom}};
                     if (ui.beginWindow(title, options)) {
@@ -737,7 +791,7 @@ int main(int argc, char** argv) {
         }
     }
     benchmarkLayout();
-    aurelia::AureliaContext context;
+    Aurelia::AureliaContext context;
     context.initialize();
     ImGui::SetCurrentContext(context.imguiContext());
     setIO();
@@ -748,7 +802,7 @@ int main(int argc, char** argv) {
         ImGui::Render();
     });
     measure("context_cycle",1200,[&](int) {
-        aurelia::AureliaContext ui;
+        Aurelia::AureliaContext ui;
         ui.initialize();
         ui.shutdown();
     });

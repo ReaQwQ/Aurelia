@@ -1,7 +1,7 @@
 #pragma once
 #include <Utils/geometry.hpp>
 
-namespace aurelia {
+namespace Aurelia {
 
 struct WidgetID {
     ImGuiID value = 0;
@@ -41,7 +41,7 @@ struct Widget {
 
     // Pure geometry query; unlike isHovered it ignores clipping and occlusion.
     [[nodiscard]] bool contains(ImVec2 point) const noexcept {
-        return aurelia::contains(hitBounds, point);
+        return Aurelia::contains(hitBounds, point);
     }
 };
 
@@ -49,4 +49,4 @@ struct Interactive { bool enabled = true; };
 struct Disabled { bool enabled = true; };
 struct HitArea { Rect bounds; };
 
-} // namespace aurelia
+} // namespace Aurelia

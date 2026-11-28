@@ -3,7 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace aurelia {
+namespace Aurelia {
 WindowUV windowUV(Rect window, Rect viewport) {
     const auto valid = [](Rect rect) {
         return std::isfinite(rect.min.x) && std::isfinite(rect.min.y) &&
@@ -38,4 +38,4 @@ ImVec2 clampWindowPosition(ImVec2 desired, ImVec2 size, Rect viewport) {
                      (std::max)(viewport.min.y, viewport.max.y - size.y))
     };
 }
-} // namespace aurelia
+} // namespace Aurelia

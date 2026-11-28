@@ -4,7 +4,7 @@
 #include <string_view>
 #include <vector>
 
-namespace aurelia {
+namespace Aurelia {
 enum class ToastTone { Info, Success, Warning, Error };
 
 struct Toast {
@@ -28,4 +28,4 @@ public:
 private:
     std::vector<Toast> entries_;
 };
-} // namespace aurelia
+} // namespace Aurelia

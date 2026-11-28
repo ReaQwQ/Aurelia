@@ -4,7 +4,7 @@ Aurelia is a C++20 immediate-mode UI library built on Dear ImGui **v1.92.9b**. I
 
 ## Build and link
 
-CMake 3.21 or later is required. Use the same Dear ImGui revision, compiler ABI, configuration, compatible CRT, and ImGui build settings throughout each application. Aurelia uses the consuming build's CRT setting.
+CMake 3.21 or later and C/C++ toolchains are required. The C++ code uses C++20. Use the same Dear ImGui revision, compiler ABI, configuration, compatible CRT, and ImGui build settings throughout each application. Aurelia uses the consuming build's CRT setting.
 
 | CMake option | Purpose |
 | --- | --- |
@@ -15,7 +15,6 @@ CMake 3.21 or later is required. Use the same Dear ImGui revision, compiler ABI,
 | `AURELIA_BUILD_TESTS` | Unit, lifecycle, embedding and platform-appropriate integration tests. |
 | `AURELIA_ENABLE_D3D11_EFFECTS` | Enables the separate `aurelia::effects_d3d11` target on Windows. |
 | `AURELIA_ENABLE_GPU_SMOKE` | Runs the Windows demo's native render/present smoke test when demo and tests are enabled. |
-| `AURELIA_ENABLE_SVG` | Builds the optional `aurelia::svg` archive. See the [SVG guide](svg.md). |
 
 Tests default to ON in a top-level build. D3D11 effects default to ON in a top-level Windows build. The demo defaults to ON there when effects are enabled and Aurelia manages ImGui. The three options default to OFF for dependencies. Without an existing ImGui target, Aurelia uses the supplied checkout, a vendored `external/imgui` checkout, or FetchContent, in that order.
 
@@ -32,7 +31,7 @@ The checked-in Ninja presets require CMake 3.21 or newer. On Windows, run them f
 | `just demo` / `just run-demo` | Build or run the Windows Docking demo |
 | `just clean` | Remove the generated `build/presets` tree |
 
-Without just, use `cmake --preset debug`, `cmake --build --preset debug`, and `ctest --preset debug`. Use `docking` in place of `debug` for the docking branch. For example, enable SVG with `cmake --preset release -DAURELIA_ENABLE_SVG=ON`. Disable D3D11 effects with `-DAURELIA_ENABLE_D3D11_EFFECTS=OFF` in a Windows core build.
+Without just, use `cmake --preset debug`, `cmake --build --preset debug`, and `ctest --preset debug`. Use `docking` in place of `debug` for the docking branch. SVG, Markdown and Inspector are included in the core package. Disable D3D11 effects with `-DAURELIA_ENABLE_D3D11_EFFECTS=OFF` in a Windows core build.
 
 Keep machine-specific paths and compilers in an ignored `CMakeUserPresets.json`. A user preset can inherit `debug` and override `binaryDir`, the compiler, a toolchain file, or dependency source paths. Use a separate binary directory for each ImGui variant.
 
@@ -133,3 +132,11 @@ Keep all methods on the UI thread, including notification registration and teard
 - Any compatible ImGui renderer can render the core UI. For D3D11 backdrop effects, link `aurelia::effects_d3d11`, pass your shader path to `BlurResources::initialize` and submit via an immediate context on the same device. Install places `blur.hlsl` under `share/aurelia` by default. The backend records isolated passes in a reusable deferred context and submits with state restore enabled. Reacquire output after resize or device recreation, and call `release()` for explicit teardown. Use the ordinary window fill when effects are unavailable.
 
 See the [UI guide](guide.md) and [frame pipeline](pipeline.md) for more examples.
+
+## Shader assets and timing
+
+An installed Windows package with D3D11 exports `Aurelia_D3D11_SHADER` from `find_package(Aurelia CONFIG)`. Copy this file next to the executable when using the default shader lookup. For a source dependency, the shader is at `src/Aurelia/Renderer/D3D11/Assets/blur.hlsl`. The installed path is `aurelia/blur.hlsl` under the configured data directory.
+
+The demonstration prefers FLIP_DISCARD and a frame-latency limit of one when supported. Use `--legacy-swap-chain` to compare bitblt, `--no-frame-wait` to disable waitable pacing, and `--vsync-off` to request sync interval zero. Tearing is requested only when supported. Secondary viewport swap chains remain with the pinned Dear ImGui DX11 backend.
+
+`--timing-frames=240` writes CPU and GPU CSV files to the working directory. CPU timings include frame start to the entry of main Present, intervals between those entries, and time inside Present. The input columns measure the latest observed Win32 dispatch and the approximate queued message time to the same frame's main Present entry. The queued timestamp uses Win32's millisecond resolution. These timings do not measure display scanout. GPU timestamps are collected without waiting and may omit disjoint or unfinished samples.

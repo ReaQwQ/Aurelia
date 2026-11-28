@@ -3,10 +3,11 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
-inline aurelia::SvgTextureBackend svgTextureBackend(ID3D11Device* device) {
+namespace Aurelia::Extensions::SVG::D3D11 {
+inline SvgTextureBackend textureBackend(ID3D11Device* device) {
     return {
         device,
-        [](void* user, aurelia::SvgBitmap bitmap) noexcept {
+        [](void* user, Aurelia::SvgBitmap bitmap) noexcept {
             auto* device = static_cast<ID3D11Device*>(user);
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width = static_cast<UINT>(bitmap.width);
@@ -29,4 +30,5 @@ inline aurelia::SvgTextureBackend svgTextureBackend(ID3D11Device* device) {
             reinterpret_cast<ID3D11ShaderResourceView*>(static_cast<std::uintptr_t>(id))->Release();
         }
     };
+}
 }

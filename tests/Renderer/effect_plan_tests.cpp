@@ -1,11 +1,11 @@
-#include <Aurelia/Renderer/effect_plan.hpp>
+#include <Aurelia/Renderer/effects.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 
-using namespace aurelia::effects;
+using namespace Aurelia::Renderer;
 namespace {
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);

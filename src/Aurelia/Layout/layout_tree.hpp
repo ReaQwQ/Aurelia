@@ -5,7 +5,7 @@
 #include <memory>
 #include <vector>
 
-namespace aurelia::layout {
+namespace Aurelia::Layout {
 // Opt-in, CPU-only two-pass geometry. IDs must be unique/nonzero within the
 // tree. It does NOT submit ImGui items, move cursors or capture input.
 enum class NodeKind { Leaf, Row, Column, Grid };
@@ -62,4 +62,4 @@ private:
 [[nodiscard]] TreeResult layoutTree(const LayoutNode& root, Rect bounds);
 // Clears the output on error while retaining its capacity.
 void layoutTree(const LayoutNode& root, Rect bounds, LayoutWorkspace& workspace, TreeResult& result);
-} // namespace aurelia::layout
+} // namespace Aurelia::Layout

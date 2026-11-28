@@ -7,15 +7,15 @@
 #include <iostream>
 #include <stdexcept>
 
-using namespace aurelia;
+using namespace Aurelia;
 static bool near(float a, float b) { return std::abs(a-b) < 1e-5f; }
 template<class F> bool throws(F&& f) { try { f(); } catch (const std::exception&) { return true; } return false; }
 
 int main() {
-    assert(!aurelia::contains(aurelia::Circle{{0,0},1e30f},{2e30f,0}));
-    const aurelia::Triangle triangle{{0,0},{1e30f,0},{0,1e30f}};
-    assert(!aurelia::contains(triangle,{9e29f,9e29f}));
-    assert(aurelia::contains(triangle,{1e29f,1e29f}));
+    assert(!Aurelia::contains(Aurelia::Circle{{0,0},1e30f},{2e30f,0}));
+    const Aurelia::Triangle triangle{{0,0},{1e30f,0},{0,1e30f}};
+    assert(!Aurelia::contains(triangle,{9e29f,9e29f}));
+    assert(Aurelia::contains(triangle,{1e29f,1e29f}));
 
     constexpr auto rounded = Shape::FilledRect | ShapeModifier::Round;
     constexpr auto effects = Shape::FilledRect | FX::Blur | FX::Glow;

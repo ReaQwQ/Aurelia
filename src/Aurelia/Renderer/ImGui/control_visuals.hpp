@@ -1,7 +1,7 @@
 #pragma once
 #include <Aurelia/Renderer/ImGui/renderer.hpp>
 
-namespace aurelia::detail {
+namespace Aurelia::detail {
 
 inline void colorSwatch(ImDrawList& draw, Rect field, ImVec4 color, const Theme& theme, float scale) {
     if (field.width() <= 0 || field.height() <= 0) return;

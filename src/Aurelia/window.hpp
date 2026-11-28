@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace aurelia {
+namespace Aurelia {
 
 struct Size {
     enum class Mode { Fixed, Content, Fill };
@@ -135,4 +135,4 @@ struct WindowUV { ImVec2 min{}, max{}; };
 // the viewport, in which case align it to the viewport's origin). Pure CPU helper.
 [[nodiscard]] ImVec2 clampWindowPosition(ImVec2 desired, ImVec2 size, Rect viewport);
 
-} // namespace aurelia
+} // namespace Aurelia

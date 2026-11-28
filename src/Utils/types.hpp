@@ -1,7 +1,7 @@
 #pragma once
 #include <imgui.h>
 
-namespace aurelia {
+namespace Aurelia {
 
 using WidgetId = ImGuiID;
 
@@ -20,4 +20,4 @@ struct InteractionState {
     bool focused = false;
 };
 
-} // namespace aurelia
+} // namespace Aurelia

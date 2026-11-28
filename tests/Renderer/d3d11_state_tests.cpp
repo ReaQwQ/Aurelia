@@ -9,7 +9,7 @@
 #include <thread>
 
 using Microsoft::WRL::ComPtr;
-using namespace aurelia::effects::d3d11;
+using namespace Aurelia::Renderer::D3D11;
 
 namespace {
 int hardwareSoak() {

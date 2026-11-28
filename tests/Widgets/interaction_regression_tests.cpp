@@ -3,7 +3,7 @@
 #include <stdexcept>
 #include <string>
 
-using namespace aurelia;
+using namespace Aurelia;
 namespace {
 void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);

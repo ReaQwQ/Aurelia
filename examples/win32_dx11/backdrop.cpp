@@ -3,7 +3,7 @@
 #include <vector>
 #include <cstdint>
 
-bool DemoBackdrop::resize(ID3D11Device* device, aurelia::effects::Extent size,
+bool DemoBackdrop::resize(ID3D11Device* device, Aurelia::Renderer::Extent size,
                           std::string& error) {
     error.clear();
     if (!device || size.width == 0 || size.height == 0 ||
@@ -19,7 +19,7 @@ bool DemoBackdrop::resize(ID3D11Device* device, aurelia::effects::Extent size,
             const float fx = float(x) / float(size.width);
             const float fy = float(y) / float(size.height);
             const float soft = 0.5f + 0.5f * std::sin(fx * 19.0f + fy * 8.0f);
-            const bool tile = ((x / 108u + y / 108u) % 2u) == 0;
+            const bool tile = ((x / 54u + y / 54u) % 2u) == 0;
             const float halo = std::exp(-((fx-.71f)*(fx-.71f) + (fy-.36f)*(fy-.36f))*17.0f);
             const std::uint32_t r = static_cast<std::uint32_t>(12.0f+29.0f*soft+45.0f*halo+(tile?12:0));
             const std::uint32_t g = static_cast<std::uint32_t>(22.0f+28.0f*fy+78.0f*halo+(tile?12:0));

@@ -3,7 +3,7 @@
 #include <filesystem>
 #include <string>
 
-namespace aurelia {
+namespace Aurelia {
 bool FontManager::loadSystemFonts(ImFontAtlas& atlas) {
 #ifdef _WIN32
     const char* windir = std::getenv("WINDIR");
@@ -38,4 +38,4 @@ bool FontManager::loadSystemFonts(ImFontAtlas& atlas) {
     return false;
 #endif
 }
-} // namespace aurelia
+} // namespace Aurelia

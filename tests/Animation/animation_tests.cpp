@@ -8,7 +8,7 @@
 #include <limits>
 #include <stdexcept>
 
-using namespace aurelia;
+using namespace Aurelia;
 namespace {
 bool close(float a,float b,float eps=0.0005f) {return std::abs(a-b)<eps;}
 template<class F> bool fails(F&& f) {try {f();}catch(const std::exception&){return true;}return false;}

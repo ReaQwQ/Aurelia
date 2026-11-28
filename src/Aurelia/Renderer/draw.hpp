@@ -6,14 +6,11 @@
 #include <stdexcept>
 #include <type_traits>
 
-namespace aurelia {
+namespace Aurelia {
 struct Fill { ImU32 color; float opacity = 1.0f; };
 struct Stroke { float thickness = 1.0f; ImU32 color = 0; float opacity = 1.0f; };
 struct Rounded { float radius = 0.0f; };
 
-} // namespace aurelia
-
-namespace aurelia {
 enum class Shape : std::uint32_t {
     None, Rect, FilledRect, Circle, FilledCircle, Triangle, FilledTriangle, Text
 };
@@ -56,9 +53,6 @@ template<auto Spec> consteval DrawSpec normalize() {
     else { static_assert(alwaysFalse<decltype(Spec)>, "Unsupported Aurelia Draw template specification"); return {}; }
 }
 } // namespace detail
-} // namespace aurelia
-
-namespace aurelia {
 
 namespace detail {
 [[nodiscard]] inline ImU32 opacity(ImU32 color, float alpha) {
@@ -242,6 +236,4 @@ template<auto Spec, typename Geometry, typename Paint, typename... Options>
     else DrawTo<Spec>(GetCurrentDrawList(), geometry, paint);
     return widget;
 }
-} // namespace aurelia
-
-namespace Aurelia = aurelia;
+} // namespace Aurelia

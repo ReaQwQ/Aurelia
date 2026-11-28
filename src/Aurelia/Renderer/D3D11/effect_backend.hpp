@@ -7,12 +7,12 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
-#include <Aurelia/Renderer/effect_plan.hpp>
+#include <Aurelia/Renderer/effects.hpp>
 #include <array>
 #include <filesystem>
 #include <string>
 
-namespace aurelia::effects::d3d11 {
+namespace Aurelia::Renderer::D3D11 {
 
 // CPU/HLSL layout: three 16-byte registers, matching BlurConstants in blur.hlsl.
 struct alignas(16) BlurConstants {
@@ -78,6 +78,8 @@ public:
     [[nodiscard]] bool drawScene(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source,
                                  ID3D11RenderTargetView* target, Extent size,
                                  std::string& error);
+    bool drawSceneScaled(ID3D11DeviceContext*, ID3D11ShaderResourceView*, ID3D11RenderTargetView*,
+                         Extent sourceSize, Extent targetSize, std::string& error);
     [[nodiscard]] ID3D11ShaderResourceView* output() const noexcept { return source(0); }
     [[nodiscard]] ID3D11Texture2D* outputTexture() const noexcept { return surfaces_[0].texture.Get(); }
 private:
@@ -103,4 +105,4 @@ private:
     Extent captureSize_{};
 };
 
-} // namespace aurelia::effects::d3d11
+} // namespace Aurelia::Renderer::D3D11

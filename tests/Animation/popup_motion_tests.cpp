@@ -3,7 +3,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
-using namespace aurelia::popup;
+using namespace Aurelia::Popup;
 namespace {
 void check(bool b,const char* m){if(!b)throw std::runtime_error(m);}
 template<class F> void reject(F&& f){try{f();}catch(const std::invalid_argument&){return;}throw std::runtime_error("Expected rejection");}

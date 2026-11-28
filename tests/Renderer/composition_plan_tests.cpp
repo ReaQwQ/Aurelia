@@ -1,8 +1,8 @@
-#include <Aurelia/Renderer/composition_plan.hpp>
+#include <Aurelia/Renderer/effects.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
-using namespace aurelia::effects;
+using namespace Aurelia::Renderer;
 namespace {
 void check(bool b,const char* m){if(!b)throw std::runtime_error(m);}
 template<class F>void reject(F&&f){try{f();}catch(const std::invalid_argument&){return;}throw std::runtime_error("Expected rejection");}

@@ -1,7 +1,7 @@
 #include <Aurelia/animation.hpp>
 #include <limits>
 
-namespace aurelia {
+namespace Aurelia {
 float ease(Easing e, float t) noexcept {
     t = (std::clamp)(t,0.0f,1.0f);
     switch(e) {
@@ -24,6 +24,7 @@ void AnimationStore::beginFrame(float deltaSeconds) {
     }
 }
 void AnimationStore::snapTween(WidgetID id, std::string_view property, float value) noexcept {
+    if (!std::isfinite(value)) return;
     const auto it = states_.find(KeyView{id.value, property});
     if (it == states_.end() || it->second.isSpring || it->second.lanes != 1) return;
     auto& state = it->second;
@@ -66,4 +67,4 @@ void springStep(float& value, float& velocity, float target, float k, float c, f
     velocity = static_cast<float>((std::clamp)(nextVelocity,-limit,limit));
 }
 } // namespace detail
-} // namespace aurelia
+} // namespace Aurelia

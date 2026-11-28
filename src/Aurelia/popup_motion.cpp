@@ -3,7 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace aurelia::popup {
+namespace Aurelia::Popup {
 void MotionStore::beginFrame(float dt) {
     if (!std::isfinite(dt) || dt < 0.0f)
         throw std::invalid_argument("Aurelia popup: invalid frame time");
@@ -35,4 +35,4 @@ Motion MotionStore::update(std::uint64_t id, bool open, float duration, bool ena
     return motion;
 }
 void MotionStore::clear() noexcept { entries_.clear(); frame_=0; dt_=0; ready_=false; }
-} // namespace aurelia::popup
+} // namespace Aurelia::Popup

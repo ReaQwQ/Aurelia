@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <vector>
 
-using namespace aurelia;
+using namespace Aurelia;
 
 namespace {
 constexpr std::string_view wide = R"(<svg viewBox="0 0 20 10" color="#ff4000"><rect x="2" y="2" width="16" height="6" fill="currentColor" opacity=".5"/></svg>)";

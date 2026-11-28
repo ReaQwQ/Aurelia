@@ -4,7 +4,7 @@
 #include <cfloat>
 #include <cmath>
 
-namespace aurelia {
+namespace Aurelia {
 namespace {
 
 ImVec2 scaled(ImVec2 value, float scale) {
@@ -63,7 +63,7 @@ void AureliaContext::popScrollbarStyle() {
 }
 
 void AureliaContext::routeScrollWheel() {
-    if (scrollAreas_.empty()) return;
+    if (scroll_.scrollAreas.empty()) return;
     auto& g = *imgui_;
     const auto& io = g.IO;
     if (io.KeyCtrl || (io.MouseWheel == 0 && io.MouseWheelH == 0)) return;
@@ -79,8 +79,8 @@ void AureliaContext::routeScrollWheel() {
     }
     auto tracked = [&](ImGuiWindow* window) -> ScrollAreaState* {
         if (window->Flags & ImGuiWindowFlags_NoMouseInputs) return nullptr;
-        auto entry = scrollAreas_.find(window->ChildId ? window->ChildId : window->ID);
-        return entry != scrollAreas_.end() && entry->second.owner == window &&
+        auto entry = scroll_.scrollAreas.find(window->ChildId ? window->ChildId : window->ID);
+        return entry != scroll_.scrollAreas.end() && entry->second.owner == window &&
             entry->second.lastSeen + 1 == frameSerial_ ? &entry->second : nullptr;
     };
 
@@ -180,6 +180,7 @@ bool AureliaContext::beginScrollArea(const char* id, const ScrollAreaOptions& op
     ImGui::PushStyleColor(ImGuiCol_ChildBg,theme_.colors.color(ColorRole::Surface));
     pushScrollbarStyle(width);
     const bool visible = ImGui::BeginChild(childId,size,ImGuiChildFlags_AlwaysUseWindowPadding,flags);
+    if (inspector_) inspectWindow(imgui_->CurrentWindow,id);
     popScrollbarStyle();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
@@ -190,12 +191,12 @@ bool AureliaContext::beginScrollArea(const char* id, const ScrollAreaOptions& op
     auto avail = ImGui::GetContentRegionAvail();
     avail.y = window->InnerRect.GetHeight()-2*window->WindowPadding.y;
     try {
-        panelScrollFrames_.push_back({childId,{},visible,++scopeSerial_,window,true});
+        scroll_.panelScrollFrames.push_back({childId,{},visible,++scopeSerial_,window,true});
         try {
             layout_.push({pos,{pos.x+(std::max)(0.0f,avail.x),pos.y+(std::max)(0.0f,avail.y)}},
                          {},m.itemSpacing*scale_);
         } catch (...) {
-            panelScrollFrames_.pop_back();
+            scroll_.panelScrollFrames.pop_back();
             throw;
         }
     } catch (...) {
@@ -206,7 +207,7 @@ bool AureliaContext::beginScrollArea(const char* id, const ScrollAreaOptions& op
 }
 
 ImVec2 AureliaContext::prepareScroll(ImGuiID id, bool horizontal, bool vertical, bool smooth) {
-    auto& state = scrollAreas_[id];
+    auto& state = scroll_.scrollAreas[id];
     ImVec2 next{-1,-1};
     const bool continuing = state.owner && state.lastSeen + 1 == frameSerial_;
     for (int axis = 0; axis < 2; ++axis) {
@@ -224,7 +225,7 @@ ImVec2 AureliaContext::prepareScroll(ImGuiID id, bool horizontal, bool vertical,
         if (current == target && state.precise[axis] == target) continue;
         if (std::abs(state.precise[axis]-current) >= 1.0f) state.precise[axis] = current;
         const float seconds = smooth && theme_.motion.enabled ? theme_.scrollbar.smoothSeconds : 0;
-        const float proposed = scroll::approach(state.precise[axis],target,
+        const float proposed = Scroll::approach(state.precise[axis],target,
                                                imgui_->IO.DeltaTime*theme_.motion.speed,seconds);
         state.precise[axis] = std::abs(proposed-target) < 0.5f ? target : proposed;
         next[axis] = state.precise[axis];
@@ -234,7 +235,7 @@ ImVec2 AureliaContext::prepareScroll(ImGuiID id, bool horizontal, bool vertical,
 
 void AureliaContext::updateScroll(ImGuiID id, ImGuiWindow* window, ImVec2 next, bool horizontal,
                                   bool vertical, float step) {
-    auto& state = scrollAreas_.at(id);
+    auto& state = scroll_.scrollAreas.at(id);
     for (int axis = 0; axis < 2; ++axis) {
         if (next[axis] < 0 || draggingScrollbar(*imgui_,window,axis))
             state.target[axis] = state.precise[axis] = window->Scroll[axis];
@@ -250,8 +251,8 @@ void AureliaContext::updateScroll(ImGuiID id, ImGuiWindow* window, ImVec2 next, 
 const AureliaContext::ScrollAreaState& AureliaContext::currentScrollArea() const {
     requireFrame();
     auto* window = imgui_->CurrentWindow;
-    const auto state = scrollAreas_.find(window->ChildId ? window->ChildId : window->ID);
-    if (painting_ || state == scrollAreas_.end() || state->second.owner != window ||
+    const auto state = scroll_.scrollAreas.find(window->ChildId ? window->ChildId : window->ID);
+    if (painting_ || state == scroll_.scrollAreas.end() || state->second.owner != window ||
         state->second.lastSeen != frameSerial_)
         throw std::logic_error("Aurelia: scroll operations need a current scroll area");
     return state->second;
@@ -267,7 +268,7 @@ void AureliaContext::scrollToPosition(ImVec2 position, bool smooth) {
     const auto& active = currentScrollArea();
     if (!std::isfinite(position.x) || !std::isfinite(position.y))
         throw std::invalid_argument("Aurelia: non-finite scroll position");
-    auto& state = scrollAreas_.at(active.owner->ChildId ? active.owner->ChildId : active.owner->ID);
+    auto& state = scroll_.scrollAreas.at(active.owner->ChildId ? active.owner->ChildId : active.owner->ID);
     const auto max = active.owner->ScrollMax;
     state.target = {state.horizontal ? bounded(position.x,max.x) : 0,
                     state.vertical ? bounded(position.y,max.y) : 0};
@@ -299,4 +300,4 @@ void AureliaContext::scrollToItem(float alignment) {
     });
 }
 
-} // namespace aurelia
+} // namespace Aurelia

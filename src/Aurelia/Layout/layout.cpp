@@ -3,7 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace aurelia {
+namespace Aurelia {
 
 void LayoutSystem::pushIntrinsic(Rect bounds, float spacing, float preferredWidth) {
     push(bounds,{},spacing,false,preferredWidth);
@@ -91,4 +91,4 @@ ImVec2 LayoutSystem::usedSize() const {
             f.horizontal ? f.usedHeight+2*f.padding.y : f.cursor.y-f.bounds.min.y+f.padding.y};
 }
 
-} // namespace aurelia
+} // namespace Aurelia

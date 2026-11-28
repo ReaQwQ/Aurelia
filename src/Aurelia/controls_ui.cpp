@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace aurelia {
+namespace Aurelia {
 namespace {
 void validateLabel(const char* label) {
     if (!label || !*label) throw std::invalid_argument("Aurelia: control needs a nonempty key");
@@ -25,7 +25,7 @@ void validateRatio(float ratio) {
         throw std::invalid_argument("Aurelia: invalid control label ratio");
 }
 void validateEditor(float width, int decimals) {
-    controls::validateDecimals(decimals);
+    Controls::validateDecimals(decimals);
     if (!std::isfinite(width) || width < 36.0f || width > 320.0f)
         throw std::invalid_argument("Aurelia: numeric editor width must be in [36,320]");
 }
@@ -38,7 +38,7 @@ Rect inputField(Rect row, float ratio, float scale) {
     return field;
 }
 bool trackPressed(Rect bounds, ImVec2 point, float scale) {
-    return aurelia::contains(Rect{{bounds.min.x,bounds.max.y-24*scale},bounds.max},point);
+    return Aurelia::contains(Rect{{bounds.min.x,bounds.max.y-24*scale},bounds.max},point);
 }
 float applyStep(float current, float minimum, float maximum, int direction, bool coarse, float configured) {
     const double step=configured > 0 ? configured*(coarse?10.0:1.0) : (double(maximum)-minimum)/(coarse?10.0:100.0);
@@ -75,9 +75,9 @@ std::optional<float> AureliaContext::numericEditor(ImGuiID owner, const char* ta
     ImGui::PushID(static_cast<int>(owner));
     const ImGuiID editId=ImGui::GetID(tag);
     ImGui::PopID(); ImGui::PopID();
-    auto& edit=numericEdits_[editId];
-    if (!edit.wasActive || edit.text.empty()) edit.text=controls::formatNumber(current,decimals);
-    edit.lastSeen=numericFrame_;
+    auto& edit=editing_.numericEdits[editId];
+    if (!edit.wasActive || edit.text.empty()) edit.text=Controls::formatNumber(current,decimals);
+    edit.lastSeen=frameSerial_;
     std::array<char,80> buffer{};
     std::memcpy(buffer.data(),edit.text.data(),(std::min)(edit.text.size(),buffer.size()-1));
     ImGui::PushID(this);
@@ -101,8 +101,8 @@ std::optional<float> AureliaContext::numericEditor(ImGuiID owner, const char* ta
     edit.text=buffer.data();
     edit.wasActive=active;
     if (!disabled && (enter || (deactivated && !ImGui::IsKeyPressed(ImGuiKey_Escape)))) {
-        auto number=controls::parseNumber(edit.text,minimum,maximum);
-        edit.text=controls::formatNumber(number.value_or(current),decimals);
+        auto number=Controls::parseNumber(edit.text,minimum,maximum);
+        edit.text=Controls::formatNumber(number.value_or(current),decimals);
         return number;
     }
     return std::nullopt;
@@ -149,26 +149,27 @@ Response AureliaContext::textInput(const char* label, std::string* value, TextIn
         painter.Draw<Shape::Rect | ShapeModifier::Round>(field,
             Stroke{1.2f*scale_,choose(options.appearance.accent,theme_.colors.accent),progress},
             Rounded{(options.appearance.rounding<0?6.0f:options.appearance.rounding)*scale_});
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
 
 void AureliaContext::dragCommit(Response& response, bool disabled, float& first, float* second,
                                 float startFirst, float startSecond, bool immediate, bool started) {
     if (started)
-        dragEdit_ = {response.id.value,startFirst,startSecond,false};
-    if (dragEdit_.id == response.id.value) {
-        dragEdit_.seen = frameSerial_;
-        if (disabled) dragEdit_.cancelled = true;
+        editing_.dragEdit = {response.id.value,startFirst,startSecond,false};
+    if (editing_.dragEdit.id == response.id.value) {
+        editing_.dragEdit.seen = frameSerial_;
+        if (disabled) editing_.dragEdit.cancelled = true;
         if (!disabled && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            response.changed |= first != dragEdit_.first || (second && *second != dragEdit_.second);
-            first = dragEdit_.first;
-            if (second) *second = dragEdit_.second;
-            dragEdit_.cancelled = true;
+            response.changed |= first != editing_.dragEdit.first || (second && *second != editing_.dragEdit.second);
+            first = editing_.dragEdit.first;
+            if (second) *second = editing_.dragEdit.second;
+            editing_.dragEdit.cancelled = true;
         }
         if (response.deactivated || !response.active) {
-            immediate |= !dragEdit_.cancelled && !disabled &&
-                (first != dragEdit_.first || (second && *second != dragEdit_.second));
-            dragEdit_ = {};
+            immediate |= !editing_.dragEdit.cancelled && !disabled &&
+                (first != editing_.dragEdit.first || (second && *second != editing_.dragEdit.second));
+            editing_.dragEdit = {};
         }
     }
     response.committed = immediate;
@@ -176,7 +177,7 @@ void AureliaContext::dragCommit(Response& response, bool disabled, float& first,
 
 Response AureliaContext::slider(const char* label, float* value,
                             float minimum, float maximum, SliderOptions options) {
-    requirePanel(); validateLabel(label); controls::validateBounds(minimum,maximum);
+    requirePanel(); validateLabel(label); Controls::validateBounds(minimum,maximum);
     if (!std::isfinite(options.step) || options.step < 0) throw std::invalid_argument("Aurelia: invalid slider step");
     options.disabled |= effectivelyDisabled();
     validateVisual(options.appearance,options.motionSeconds);
@@ -201,11 +202,11 @@ Response AureliaContext::slider(const char* label, float* value,
     const bool validMouse = ImGui::IsMousePosValid(&mouse);
     const bool started = !options.disabled && input.response.active && track.width() > 0 &&
         ImGui::IsMouseClicked(ImGuiMouseButton_Left) && validMouse && trackPressed(bounds,mouse,scale_);
-    const bool captured = dragEdit_.id == input.response.id.value;
+    const bool captured = editing_.dragEdit.id == input.response.id.value;
     if (!options.disabled) {
         if (track.width() > 0 && validMouse && input.response.active && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
-            (started || (captured && !dragEdit_.cancelled))) {
-            const float next = controls::valueAt(mouse.x,track.min.x,track.max.x,minimum,maximum);
+            (started || (captured && !editing_.dragEdit.cancelled))) {
+            const float next = Controls::valueAt(mouse.x,track.min.x,track.max.x,minimum,maximum);
             changed = next != *value;
             *value = next;
         }
@@ -230,16 +231,17 @@ Response AureliaContext::slider(const char* label, float* value,
     const float hover=(options.motionSeconds>0 && theme_.motion.enabled)?
         animations_.animate<Tween>(WidgetID{input.response.id.value},"slider-hover",hoverTarget,
             TweenConfig{options.motionSeconds,Easing::OutCubic}):hoverTarget;
-    const float target=controls::fraction(*value,minimum,maximum);
+    const float target=Controls::fraction(*value,minimum,maximum);
     const WidgetID id{input.response.id.value};
     const bool animateValue = options.motionSeconds > 0 && theme_.motion.enabled && !captured && !started;
     if (!animateValue) animations_.snapTween(id,"slider-value",target);
     const float progress = animateValue ? animations_.animate<Tween>(id,"slider-value",target,
         TweenConfig{options.motionSeconds,Easing::OutCubic}) : target;
-    const std::string text=controls::formatNumber(*value,options.decimals);
+    const std::string text=Controls::formatNumber(*value,options.decimals);
     auto painter=paintContext();
     paint(renderers_.slider,painter,SliderPaintData{bounds,visibleLabel(label),text,progress,
         input.interaction(),options.disabled,editable,editor,hover,options.appearance});
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
 
@@ -251,7 +253,7 @@ Response AureliaContext::rangeSlider(const char* label, float* low, float* high,
     validateVisual(options.appearance,options.motionSeconds);
     validateEditor(options.editorWidth,options.decimals);
     if (!low || !high) throw std::invalid_argument("Aurelia: range requires two values");
-    controls::validateRange({*low,*high},minimum,maximum);
+    Controls::validateRange({*low,*high},minimum,maximum);
     const Rect bounds=layout_.allocate(theme_.metrics.rangeHeight*scale_);
     const Rect hit{{bounds.min.x,(std::max)(bounds.min.y,bounds.max.y-24*scale_)},bounds.max};
     const bool editable = options.editable && bounds.width() >= 134*scale_;
@@ -270,30 +272,30 @@ Response AureliaContext::rangeSlider(const char* label, float* low, float* high,
     const auto trackState = response;
     bool changed=false, immediate=false;
     const ImVec2 mouse=ImGui::GetIO().MousePos;
-    if (options.disabled && rangeActiveId_==input.response.id.value) rangeActiveId_=0;
+    if (options.disabled && editing_.rangeActiveId==input.response.id.value) editing_.rangeActiveId=0;
     const bool validMouse = ImGui::IsMousePosValid(&mouse);
     const bool started = !options.disabled && input.response.active && track.width() > 0 &&
         ImGui::IsMouseClicked(ImGuiMouseButton_Left) && validMouse && trackPressed(bounds,mouse,scale_);
-    const bool captured = dragEdit_.id == input.response.id.value;
+    const bool captured = editing_.dragEdit.id == input.response.id.value;
     if (!options.disabled) {
         if (started) {
-            rangeActiveId_=input.response.id.value; rangeKeyboardId_=input.response.id.value;
-            rangeActiveHandle_=controls::nearestHandle(mouse.x,track.min.x,track.max.x,
+            editing_.rangeActiveId=input.response.id.value; editing_.rangeKeyboardId=input.response.id.value;
+            editing_.rangeActiveHandle=Controls::nearestHandle(mouse.x,track.min.x,track.max.x,
                                                        {*low,*high},minimum,maximum);
         }
-        if (track.width() > 0 && validMouse && !(captured && dragEdit_.cancelled) && rangeActiveId_==input.response.id.value && input.response.active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            const float raw=controls::valueAt(mouse.x,track.min.x,track.max.x,minimum,maximum);
-            const auto next=controls::setHandle({*low,*high},rangeActiveHandle_,raw,minimum,maximum);
+        if (track.width() > 0 && validMouse && !(captured && editing_.dragEdit.cancelled) && editing_.rangeActiveId==input.response.id.value && input.response.active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            const float raw=Controls::valueAt(mouse.x,track.min.x,track.max.x,minimum,maximum);
+            const auto next=Controls::setHandle({*low,*high},editing_.rangeActiveHandle,raw,minimum,maximum);
             changed=next.low!=*low || next.high!=*high; *low=next.low; *high=next.high;
         }
         if (input.response.focused) {
-            if (rangeKeyboardId_!=input.response.id.value) { rangeKeyboardId_=input.response.id.value; rangeActiveHandle_=controls::Handle::Low; }
-            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) rangeActiveHandle_=controls::Handle::Low;
-            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) rangeActiveHandle_=controls::Handle::High;
+            if (editing_.rangeKeyboardId!=input.response.id.value) { editing_.rangeKeyboardId=input.response.id.value; editing_.rangeActiveHandle=Controls::Handle::Low; }
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) editing_.rangeActiveHandle=Controls::Handle::Low;
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) editing_.rangeActiveHandle=Controls::Handle::High;
             const int dir=int(ImGui::IsKeyPressed(ImGuiKey_RightArrow))-int(ImGui::IsKeyPressed(ImGuiKey_LeftArrow));
             if (dir) {
-                const float current=rangeActiveHandle_==controls::Handle::Low?*low:*high;
-                const auto next=controls::setHandle({*low,*high},rangeActiveHandle_,
+                const float current=editing_.rangeActiveHandle==Controls::Handle::Low?*low:*high;
+                const auto next=Controls::setHandle({*low,*high},editing_.rangeActiveHandle,
                     applyStep(current,minimum,maximum,dir,ImGui::GetIO().KeyCtrl,options.step),minimum,maximum);
                 immediate |= next.low!=*low || next.high!=*high; changed |= immediate;
                 *low=next.low; *high=next.high;
@@ -303,12 +305,12 @@ Response AureliaContext::rangeSlider(const char* label, float* low, float* high,
     if (editable) {
         if (auto entered=numericEditor(input.response.id.value,"##low",lower,*low,minimum,maximum,
                                        options.decimals,options.disabled,options.appearance,response)) {
-            const auto next=controls::setHandle({*low,*high},controls::Handle::Low,*entered,minimum,maximum);
+            const auto next=Controls::setHandle({*low,*high},Controls::Handle::Low,*entered,minimum,maximum);
             changed=changed || next.low!=*low; *low=next.low;
         }
         if (auto entered=numericEditor(input.response.id.value,"##high",upper,*high,minimum,maximum,
                                        options.decimals,options.disabled,options.appearance,response)) {
-            const auto next=controls::setHandle({*low,*high},controls::Handle::High,*entered,minimum,maximum);
+            const auto next=Controls::setHandle({*low,*high},Controls::Handle::High,*entered,minimum,maximum);
             changed=changed || next.high!=*high; *high=next.high;
         }
     }
@@ -323,8 +325,8 @@ Response AureliaContext::rangeSlider(const char* label, float* low, float* high,
                 TweenConfig{options.motionSeconds,Easing::OutCubic}):target;
     };
     const WidgetID id{input.response.id.value};
-    float lo = controls::fraction(*low,minimum,maximum);
-    float hi = controls::fraction(*high,minimum,maximum);
+    float lo = Controls::fraction(*low,minimum,maximum);
+    float hi = Controls::fraction(*high,minimum,maximum);
     if (captured || started || !theme_.motion.enabled || options.motionSeconds == 0) {
         animations_.snapTween(id,"range-low",lo);
         animations_.snapTween(id,"range-high",hi);
@@ -333,10 +335,11 @@ Response AureliaContext::rangeSlider(const char* label, float* low, float* high,
         hi = animateProgress("range-high",hi);
     }
     const float hover=animateProgress("range-hover",!options.disabled&&input.response.hovered?1.0f:0.0f);
-    const std::string text=controls::formatNumber(*low,options.decimals)+" - "+controls::formatNumber(*high,options.decimals);
+    const std::string text=Controls::formatNumber(*low,options.decimals)+" - "+Controls::formatNumber(*high,options.decimals);
     auto painter=paintContext();
     paint(renderers_.range,painter,RangePaintData{bounds,visibleLabel(label),text,lo,hi,input.interaction(),
         options.disabled,editable,lower,upper,hover,options.appearance});
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
 
@@ -394,7 +397,11 @@ Response AureliaContext::selectIndex(const char* label, int& selected, const voi
         const float fontHeight=ImGui::GetFontSize();
         const float padding=6*s, gap=3*s;
         const float rowHeight=(std::max)(28*s,fontHeight+10*s);
-        const auto* viewport=ImGui::GetMainViewport();
+#ifdef IMGUI_HAS_VIEWPORT
+        const auto* viewport = ImGui::GetWindowViewport();
+#else
+        const auto* viewport = ImGui::GetMainViewport();
+#endif
         const ImVec2 min=viewport->WorkPos;
         const ImVec2 max{min.x+viewport->WorkSize.x,min.y+viewport->WorkSize.y};
         const float wanted=(std::min)(options.maxPopupHeight*s,
@@ -424,34 +431,39 @@ Response AureliaContext::selectIndex(const char* label, int& selected, const voi
         ImGui::PushStyleColor(ImGuiCol_HeaderActive,ImGui::ColorConvertU32ToFloat4(c.buttonHeld));
         ImGui::PushStyleColor(ImGuiCol_NavCursor,ImGui::ColorConvertU32ToFloat4(c.focus));
         if (ImGui::BeginPopup("##choices",ImGuiWindowFlags_NoSavedSettings)) {
-            for (std::size_t i=0;i<count;++i) {
-                ImGui::PushID(static_cast<int>(i));
-                const bool active=selected==static_cast<int>(i);
-                if (ImGui::Selectable("##choice",active,ImGuiSelectableFlags_NoPadWithHalfSpacing,{0,rowHeight})) {
-                    changed=!active; selected=static_cast<int>(i);
-                    ImGui::CloseCurrentPopup();
-                }
-                if (ImGui::IsItemVisible()) {
-                    auto* list=ImGui::GetWindowDrawList();
-                    const auto lo=ImGui::GetItemRectMin(), hi=ImGui::GetItemRectMax();
-                    const float left=lo.x+(detail::selectTextInset+12)*s;
-                    if (left < hi.x-5*s) {
-                        const auto text=choice(items,i);
-                        const ImVec4 clip{left,lo.y,hi.x-5*s,hi.y};
-                        list->AddText(ImGui::GetFont(),fontHeight,
-                                      {left,detail::centeredTextTop(lo.y,hi.y-lo.y,fontHeight)},
-                                      ImGui::GetColorU32(ImGuiCol_Text),text.data(),text.data()+text.size(),0,&clip);
-                        if (active) {
-                            const float cx=lo.x+10*s, cy=lo.y+(hi.y-lo.y)*0.5f;
-                            const ImVec2 mark[]{{cx-3.5f*s,cy},{cx-1*s,cy+2.5f*s},{cx+4.5f*s,cy-3*s}};
-                            list->AddPolyline(mark,3,ImGui::GetColorU32(choose(options.appearance.accent,c.accent)),1.5f*s,0);
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(count),rowHeight+gap);
+            if (selected >= 0 && ImGui::IsWindowAppearing()) clipper.IncludeItemByIndex(selected);
+            while (clipper.Step()) {
+                for (int i=clipper.DisplayStart; i<clipper.DisplayEnd; ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    const bool active=selected==static_cast<int>(i);
+                    if (ImGui::Selectable("##choice",active,ImGuiSelectableFlags_NoPadWithHalfSpacing,{0,rowHeight})) {
+                        changed=!active; selected=static_cast<int>(i);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if (ImGui::IsItemVisible()) {
+                        auto* list=ImGui::GetWindowDrawList();
+                        const auto lo=ImGui::GetItemRectMin(), hi=ImGui::GetItemRectMax();
+                        const float left=lo.x+(detail::selectTextInset+12)*s;
+                        if (left < hi.x-5*s) {
+                            const auto text=choice(items,i);
+                            const ImVec4 clip{left,lo.y,hi.x-5*s,hi.y};
+                            list->AddText(ImGui::GetFont(),fontHeight,
+                                          {left,detail::centeredTextTop(lo.y,hi.y-lo.y,fontHeight)},
+                                          ImGui::GetColorU32(ImGuiCol_Text),text.data(),text.data()+text.size(),0,&clip);
+                            if (active) {
+                                const float cx=lo.x+10*s, cy=lo.y+(hi.y-lo.y)*0.5f;
+                                const ImVec2 mark[]{{cx-3.5f*s,cy},{cx-1*s,cy+2.5f*s},{cx+4.5f*s,cy-3*s}};
+                                list->AddPolyline(mark,3,ImGui::GetColorU32(choose(options.appearance.accent,c.accent)),1.5f*s,0);
+                            }
                         }
                     }
+                    response.hovered |= ImGui::IsItemHovered();
+                    response.focused |= ImGui::IsItemFocused();
+                    if (active) ImGui::SetItemDefaultFocus();
+                    ImGui::PopID();
                 }
-                response.hovered |= ImGui::IsItemHovered();
-                response.focused |= ImGui::IsItemFocused();
-                if (active) ImGui::SetItemDefaultFocus();
-                ImGui::PopID();
             }
             ImGui::EndPopup();
         }
@@ -461,18 +473,19 @@ Response AureliaContext::selectIndex(const char* label, int& selected, const voi
     }
     const bool popupActive = !options.disabled && ImGui::IsPopupOpen("##choices");
     ImGui::PopID(); ImGui::PopID();
-    const bool wasActive = activeSelect_ == input.response.id.value;
+    const bool wasActive = editing_.activeSelect == input.response.id.value;
     response.activated |= popupActive && !wasActive;
     response.deactivated |= !popupActive && wasActive;
     response.active |= popupActive;
-    if (popupActive) { activeSelect_ = input.response.id.value; selectFrame_ = frameSerial_; }
-    else if (wasActive) activeSelect_ = 0;
+    if (popupActive) { editing_.activeSelect = input.response.id.value; editing_.selectFrame = frameSerial_; }
+    else if (wasActive) editing_.activeSelect = 0;
     response.changed = response.committed = changed;
     if (changed && assign) assign(destination,items,static_cast<std::size_t>(selected));
     auto painter = paintContext();
     paint(renderers_.enumSelect,painter,EnumPaintData{bounds,field,visibleLabel(label),
         selected < 0 ? std::string_view{"Select..."} : choice(items,static_cast<std::size_t>(selected)),
         open,options.disabled,hover,opening,options.appearance,input.response.focused});
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
 
@@ -485,32 +498,32 @@ Response AureliaContext::keybind(const char* label, ImGuiKey* key, KeybindOption
     const Rect bounds=layout_.allocate(theme_.metrics.controlHeight*scale_);
     const auto input=registerInput(label,bounds,true,options.disabled,
         imgui_->NavCursorVisible && detail::stockKeybindFocus(renderers_));
-    const bool wasCapturing = capturingKeybind_ == input.response.id.value;
+    const bool wasCapturing = editing_.capturingKeybind == input.response.id.value;
     bool changed=false;
-    if (options.disabled && capturingKeybind_==input.response.id.value) capturingKeybind_=0;
+    if (options.disabled && editing_.capturingKeybind==input.response.id.value) editing_.capturingKeybind=0;
     bool accepted=false;
     bool started=false;
     if (!options.disabled && input.pressed) {
-        if (capturingKeybind_==input.response.id.value) capturingKeybind_=0;
-        else { capturingKeybind_=input.response.id.value; started=true; }
+        if (editing_.capturingKeybind==input.response.id.value) editing_.capturingKeybind=0;
+        else { editing_.capturingKeybind=input.response.id.value; started=true; }
     }
-    if (capturingKeybind_==input.response.id.value && !options.disabled) {
-        keybindSeenThisFrame_=true;
+    if (editing_.capturingKeybind==input.response.id.value && !options.disabled) {
+        editing_.keybindSeenThisFrame=true;
         if (!started) {
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape)) capturingKeybind_=0;
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape)) editing_.capturingKeybind=0;
             else if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
-                changed=*key!=ImGuiKey_None; *key=ImGuiKey_None; capturingKeybind_=0;
+                changed=*key!=ImGuiKey_None; *key=ImGuiKey_None; editing_.capturingKeybind=0;
             } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !input.response.hovered)
-                capturingKeybind_=0;
+                editing_.capturingKeybind=0;
             else for (int candidate=ImGuiKey_NamedKey_BEGIN;candidate<ImGuiKey_NamedKey_END;++candidate) {
                 auto pressed=static_cast<ImGuiKey>(candidate);
                 if (ImGui::IsKeyPressed(pressed,false) && (!options.acceptKey || options.acceptKey(pressed))) {
-                    accepted=true; changed=*key!=pressed; *key=pressed; capturingKeybind_=0; break;
+                    accepted=true; changed=*key!=pressed; *key=pressed; editing_.capturingKeybind=0; break;
                 }
             }
         }
     }
-    const bool capturing=capturingKeybind_==input.response.id.value;
+    const bool capturing=editing_.capturingKeybind==input.response.id.value;
     const char* name=capturing?"Press a key...":*key==ImGuiKey_None?"Unbound":ImGui::GetKeyName(*key);
     if (!name || !*name) name="Unknown key";
     const std::string_view display = !capturing && !options.displayName.empty() ?
@@ -530,6 +543,7 @@ Response AureliaContext::keybind(const char* label, ImGuiKey* key, KeybindOption
     response.deactivated = !capturing && wasCapturing;
     response.changed = changed;
     response.committed = changed || accepted;
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
 
@@ -625,13 +639,13 @@ Response AureliaContext::colorPicker(const char* label, ImVec4& rgba, ColorPicke
         if (options.disabled) { ImGui::CloseCurrentPopup(); return; }
         float hue, saturation, value;
         ImGui::ColorConvertRGBtoHSV(rgba.x,rgba.y,rgba.z,hue,saturation,value);
-        if (colorHueOwner_ != response.id.value || ImGui::IsWindowAppearing()) {
-            colorHueOwner_ = response.id.value;
-            colorHue_ = hue;
-            colorHexActive_ = false;
+        if (editing_.colorHueOwner != response.id.value || ImGui::IsWindowAppearing()) {
+            editing_.colorHueOwner = response.id.value;
+            editing_.colorHue = hue;
+            editing_.colorHexActive = false;
         }
-        if (saturation > 0 && value > 0) colorHue_ = hue;
-        hue = colorHue_;
+        if (saturation > 0 && value > 0) editing_.colorHue = hue;
+        hue = editing_.colorHue;
 
         const Rect rect = layout_.allocate(116*scale_);
         const auto sv = registerInput("##sv",rect,true,false,true);
@@ -668,7 +682,7 @@ Response AureliaContext::colorPicker(const char* label, ImVec4& rgba, ColorPicke
 
         hsvChanged |= slider("Hue",hue,{.min=0,.max=1,.step=0.002f}).changed;
         if (hsvChanged) {
-            colorHue_ = hue;
+            editing_.colorHue = hue;
             ImGui::ColorConvertHSVtoRGB(hue == 1 ? 0 : hue,saturation,value,rgba.x,rgba.y,rgba.z);
         }
         slider("Alpha",rgba.w,{.min=0,.max=1,.step=0.005f});
@@ -684,10 +698,10 @@ Response AureliaContext::colorPicker(const char* label, ImVec4& rgba, ColorPicke
             cell(0,[&] { rgbaChannel("B",rgba.z); });
             cell(1,[&] { rgbaChannel("A",rgba.w); });
         });
-        if (!colorHexActive_) colorHex_ = hexColor(rgba);
-        const auto hex = textInput("HEX",colorHex_,{.maxBytes=9});
-        if (hex.changed || hex.committed) readHex(colorHex_,rgba);
-        colorHexActive_ = hex.active;
+        if (!editing_.colorHexActive) editing_.colorHex = hexColor(rgba);
+        const auto hex = textInput("HEX",editing_.colorHex,{.maxBytes=9});
+        if (hex.changed || hex.committed) readHex(editing_.colorHex,rgba);
+        editing_.colorHexActive = hex.active;
         row({}, {Size::fill(),Size::fill()},[&] {
             cell(0,[&] { if (button("Copy HEX")) ImGui::SetClipboardText(hexColor(rgba).c_str()); });
             cell(1,[&] { if (button("Paste HEX")) {
@@ -704,6 +718,7 @@ Response AureliaContext::colorPicker(const char* label, ImVec4& rgba, ColorPicke
                                                             response.active,options.disabled,options.appearance});
     response.changed = response.committed = original.x != rgba.x || original.y != rgba.y ||
                            original.z != rgba.z || original.w != rgba.w;
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
-} // namespace aurelia
+} // namespace Aurelia

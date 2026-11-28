@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <type_traits>
 
-using namespace aurelia;
+using namespace Aurelia;
 
 namespace {
 template<class F> bool throws(F&& f) {

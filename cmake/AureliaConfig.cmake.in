@@ -1,6 +1,6 @@
 @PACKAGE_INIT@
 
-if(@AURELIA_ENABLE_SVG@ AND NOT TARGET aurelia::svg)
+if(NOT TARGET aurelia::svg)
     include(CMakeFindDependencyMacro)
     find_dependency(Threads)
     foreach(_aurelia_svg_dep IN ITEMS plutovg lunasvg)
@@ -47,7 +47,10 @@ endif()
 unset(_aurelia_external_imgui)
 
 include("${CMAKE_CURRENT_LIST_DIR}/AureliaTargets.cmake")
-set(Aurelia_svg_FOUND @AURELIA_ENABLE_SVG@)
+set(Aurelia_svg_FOUND TRUE)
+if(TARGET aurelia::effects_d3d11)
+    set_and_check(Aurelia_D3D11_SHADER "@PACKAGE_CMAKE_INSTALL_DATADIR@/aurelia/blur.hlsl")
+endif()
 if(NOT TARGET Aurelia::Aurelia)
     add_library(Aurelia::Aurelia ALIAS aurelia::aurelia)
     add_library(Aurelia::EffectsPlan ALIAS aurelia::effects_plan)

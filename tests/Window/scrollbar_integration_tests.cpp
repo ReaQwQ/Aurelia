@@ -16,8 +16,8 @@ int main() {
         io.DeltaTime=1.0f/60.0f;
         io.IniFilename=nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-        aurelia::AureliaContext ui(imgui);
-        aurelia::Theme theme{};
+        Aurelia::AureliaContext ui(imgui);
+        Aurelia::Theme theme{};
         theme.scrollbar.thumbWidth=4.0f;
         theme.scrollbar.hoverThumbWidth=7.0f;
         ui.setTheme(theme);

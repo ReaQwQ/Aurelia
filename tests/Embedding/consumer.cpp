@@ -1,7 +1,7 @@
 #include <aurelia.hpp>
 
 int main() {
-    aurelia::AureliaContext ui;
+    Aurelia::AureliaContext ui;
     ui.initialize();
     ui.notify("Ready");
 #ifdef AURELIA_TEST_SVG

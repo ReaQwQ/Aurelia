@@ -2,7 +2,7 @@
 #include <optional>
 #include <imgui.h>
 
-namespace aurelia {
+namespace Aurelia {
 
 enum class ScrollbarVisibility { Automatic, Always, Hidden };
 
@@ -26,4 +26,4 @@ struct ScrollState {
     ImVec2 current{}, target{}, maximum{};
 };
 
-} // namespace aurelia
+} // namespace Aurelia

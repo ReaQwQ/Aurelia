@@ -1,4 +1,5 @@
 #include <Aurelia/context.hpp>
+#include <Aurelia/Extensions/inspector.hpp>
 #include <Aurelia/Renderer/draw.hpp>
 #include <Aurelia/Renderer/ImGui/control_visuals.hpp>
 #include <imgui_internal.h>  // v1.92.9b: logical tooltip target and inherited item flags
@@ -18,7 +19,7 @@
 static_assert(std::string_view{IMGUI_VERSION} == "1.92.9b",
               "Aurelia requires Dear ImGui v1.92.9b");
 
-namespace aurelia {
+namespace Aurelia {
 namespace {
 thread_local AureliaContext* activeContext = nullptr;
 thread_local AureliaContext* managedContext = nullptr;
@@ -52,7 +53,7 @@ struct AureliaContext::ScopedState {
     struct Slot { Rect rect; std::uint64_t key; bool used = false; };
     std::vector<ScopeState> stack;
     std::vector<Slot> slots;
-    std::vector<layout::FlexItem> flexItems;
+    std::vector<Layout::FlexItem> flexItems;
     std::vector<float> flexSizes;
     std::vector<Rect> flexRects;
 };
@@ -118,7 +119,9 @@ ImDrawData& AureliaContext::ManagedFrame::finish() {
     ui_.endFrame();
     ImGui::Render();
     nativeFrame_ = -1;
-    return *ImGui::GetDrawData();
+    auto& data = *ImGui::GetDrawData();
+    if (ui_.inspector_) ui_.inspector_->finish(data);
+    return data;
 }
 
 AureliaContext::ManagedFrame::~ManagedFrame() noexcept {
@@ -132,6 +135,22 @@ AureliaContext::ManagedFrame::~ManagedFrame() noexcept {
     }
     ImGui::SetCurrentContext(previous_);
     managedContext = nullptr;
+}
+
+void AureliaContext::setInspector(Extensions::Inspector::Capture* capture) {
+    requireIdleContext();
+    inspector_ = capture;
+}
+
+void AureliaContext::inspectWindow(ImGuiWindow* window, std::string_view label) const noexcept {
+    inspector_->addWindow(window->ID,window->ParentWindow ? window->ParentWindow->ID : 0,{window->Pos,{window->Pos.x+window->Size.x,window->Pos.y+window->Size.y}},
+                           {window->WorkRect.Min,window->WorkRect.Max},label.empty() ? std::string_view{window->Name} : label);
+}
+
+void AureliaContext::inspectItem(std::string_view label, Rect bounds, const Response& response) const noexcept {
+    auto* window = imgui_->CurrentWindow;
+    inspectWindow(window);
+    inspector_->addItem(window->ID,window->IDStack.back(),layout_.depth(),bounds,response,label);
 }
 
 FrameInfo AureliaContext::frameInfo() const {
@@ -293,6 +312,7 @@ Widget AureliaContext::registerDrawWidget(const char* key, Rect bounds, Rect hit
     result.isHovered = input.response.hovered;
     result.isHeld = input.response.active;
     result.isFocused = input.response.focused;
+    if (inspector_) inspectItem(key,bounds,result.response);
     return result;
 }
 
@@ -347,29 +367,29 @@ void AureliaContext::shutdown() noexcept {
     }
     fonts_.clear();
     svg_.reset();
+    inspector_ = nullptr;
     layout_.clear();
-    windowDragStates_.clear();
-    windowVisibility_.clear();
-    windowGeometryOptOut_.clear();
-    windowLabel_.clear();
-    cornerResize_ = {};
-    panelScrollStates_.clear();
-    scrollAreas_.clear();
-    numericEdits_.clear();
-    numericFrame_ = 0;
+    windows_.windowDragStates.clear();
+    windows_.windowVisibility.clear();
+    windows_.windowGeometryOptOut.clear();
+    windows_.windowLabel.clear();
+    windows_.cornerResize = {};
+    scroll_.panelScrollStates.clear();
+    scroll_.scrollAreas.clear();
+    editing_.numericEdits.clear();
     frameWidgetIds_.reset();
     lastItem_.reset();
-    selectScratch_.clear();
-    activeSelect_ = 0;
-    selectFrame_ = 0;
+    editing_.selectScratch.clear();
+    editing_.activeSelect = 0;
+    editing_.selectFrame = 0;
     scoped_.reset();
     scopedFont_.reset();
     rootLayout_ = false;
     lifetime_.reset();
-    dragEdit_ = {};
-    capturingKeybind_ = rangeActiveId_ = rangeKeyboardId_ = 0;
-    keybindSeenThisFrame_ = false;
-    rangeActiveHandle_ = controls::Handle::Low;
+    editing_.dragEdit = {};
+    editing_.capturingKeybind = editing_.rangeActiveId = editing_.rangeKeyboardId = 0;
+    editing_.keybindSeenThisFrame = false;
+    editing_.rangeActiveHandle = Controls::Handle::Low;
     animations_.clear();
     popupMotions_.clear();
     notifications_.clear();
@@ -402,7 +422,7 @@ AureliaContext::WindowScope::WindowScope(AureliaContext& context, const AppWindo
 
 AureliaContext::WindowScope::~WindowScope() noexcept {
     if (!lifetime_.expired() && !context_.painting_ && context_.isCurrentFrame(frame_) &&
-        context_.windowOpen_ && context_.windowSerial_ == serial_ && context_.panelScrollFrames_.empty() &&
+        context_.windowOpen_ && context_.windowSerial_ == serial_ && context_.scroll_.panelScrollFrames.empty() &&
         context_.windowOwner_ == context_.imgui_->CurrentWindow) {
         context_.unwindWindowScopes();
         context_.endWindow();
@@ -413,16 +433,16 @@ AureliaContext::PanelScope::PanelScope(AureliaContext& context, const char* id,
                                       ImVec2 size, ScrollbarOptions scrollbar)
     : context_(context), lifetime_(context.lifetime_), frame_(context.frameSerial_),
       visible_(context.beginPanel(id, size, scrollbar)),
-      serial_(context.panelScrollFrames_.back().serial), depth_(context.layout_.depth()) {}
+      serial_(context.scroll_.panelScrollFrames.back().serial), depth_(context.layout_.depth()) {}
 
 AureliaContext::PanelScope::PanelScope(AureliaContext& context, const ScrollAreaOptions& options, const char* id)
     : context_(context), lifetime_(context.lifetime_), frame_(context.frameSerial_),
       visible_(context.beginScrollArea(id,options)),
-      serial_(context.panelScrollFrames_.back().serial), depth_(context.layout_.depth()) {}
+      serial_(context.scroll_.panelScrollFrames.back().serial), depth_(context.layout_.depth()) {}
 
 AureliaContext::PanelScope::~PanelScope() noexcept {
-    if (!open_ || lifetime_.expired() || context_.painting_ || !context_.isCurrentFrame(frame_) || (context_.layout_.depth() != depth_ || context_.panelScrollFrames_.empty() || context_.panelScrollFrames_.back().serial != serial_ ||
-        context_.panelScrollFrames_.back().owner != context_.imgui_->CurrentWindow)) return;
+    if (!open_ || lifetime_.expired() || context_.painting_ || !context_.isCurrentFrame(frame_) || (context_.layout_.depth() != depth_ || context_.scroll_.panelScrollFrames.empty() || context_.scroll_.panelScrollFrames.back().serial != serial_ ||
+        context_.scroll_.panelScrollFrames.back().owner != context_.imgui_->CurrentWindow)) return;
     if (std::uncaught_exceptions()) {
         context_.closePanel();
         return;
@@ -435,10 +455,10 @@ void AureliaContext::PanelScope::finish() {
     if (!open_) return;
     if (lifetime_.expired()) throw std::logic_error("Aurelia: panel context ended");
     if (context_.painting_) throw std::logic_error("Aurelia: renderers cannot finish panels");
-    if (!context_.isCurrentFrame(frame_) || (context_.layout_.depth() != depth_ || context_.panelScrollFrames_.empty() || context_.panelScrollFrames_.back().serial != serial_ ||
-        context_.panelScrollFrames_.back().owner != context_.imgui_->CurrentWindow))
+    if (!context_.isCurrentFrame(frame_) || (context_.layout_.depth() != depth_ || context_.scroll_.panelScrollFrames.empty() || context_.scroll_.panelScrollFrames.back().serial != serial_ ||
+        context_.scroll_.panelScrollFrames.back().owner != context_.imgui_->CurrentWindow))
         throw std::logic_error("Aurelia: panel scopes must finish in reverse order in their own frame");
-    if (context_.panelScrollFrames_.back().scrollArea) context_.closePanel();
+    if (context_.scroll_.panelScrollFrames.back().scrollArea) context_.closePanel();
     else context_.endPanel();
     open_ = false;
 }
@@ -669,8 +689,8 @@ AureliaContext::Scope AureliaContext::flow(FlowOptions options,bool horizontal) 
     try {
         entry.bounds = layout_.allocate(height);
         auto& rects = scoped_->flexRects;
-        layout::detail::flexInto(entry.bounds,items,{layout::Axis::Row,options.gap*scale_,
-            {options.padding.x*scale_,options.padding.y*scale_},layout::Align::Stretch},scoped_->flexSizes,rects);
+        Layout::detail::flexInto(entry.bounds,items,{Layout::Axis::Row,options.gap*scale_,
+            {options.padding.x*scale_,options.padding.y*scale_},Layout::Align::Stretch},scoped_->flexSizes,rects);
         scoped_->slots.reserve(entry.first+rects.size());
         for (const auto& rect : rects) scoped_->slots.push_back({rect,scoped_->slots.size()-entry.first+1});
         entry.count = rects.size();
@@ -698,7 +718,7 @@ AureliaContext::Scope AureliaContext::grid(SlotGridOptions options) {
     const float height = (options.rows*options.rowHeight+(options.rows-1)*options.gap+2*options.padding.y)*scale_;
     if (!scoped_) scoped_ = std::make_unique<ScopedState>();
     auto& items = scoped_->flexItems;
-    items.assign(options.columns,layout::FlexItem{.grow=1.0f});
+    items.assign(options.columns,Layout::FlexItem{.grow=1.0f});
     auto& entry = openScope(ScopeKind::Slots,options.key);
     entry.first = scoped_->slots.size();
     try {
@@ -710,8 +730,8 @@ AureliaContext::Scope AureliaContext::grid(SlotGridOptions options) {
         track.min.y += paddingY;
         track.max.y = track.min.y + rowHeight;
         auto& rects = scoped_->flexRects;
-        layout::detail::flexInto(track,items,{layout::Axis::Row,spacing,
-            {options.padding.x*scale_,0},layout::Align::Stretch},scoped_->flexSizes,rects);
+        Layout::detail::flexInto(track,items,{Layout::Axis::Row,spacing,
+            {options.padding.x*scale_,0},Layout::Align::Stretch},scoped_->flexSizes,rects);
         scoped_->slots.reserve(entry.first+count);
         for (std::size_t row = 0; row < options.rows; ++row) {
             const float offset = row*(rowHeight+spacing);
@@ -732,7 +752,7 @@ AureliaContext::Scope AureliaContext::grid(SlotGridOptions options) {
     return Scope(*this,entry.serial,true);
 }
 
-AureliaContext::Scope AureliaContext::measured(const layout::TreeResult& result) {
+AureliaContext::Scope AureliaContext::measured(const Layout::TreeResult& result) {
     requirePanel();
     for (const auto& node : result.nodes) detail::validateRect(node.rect);
     char key[32]{'m',':'};
@@ -794,7 +814,7 @@ void AureliaContext::beginFrame() {
     if (frameActive_) throw std::logic_error("Aurelia: beginFrame() called twice");
     if (ImGui::GetCurrentContext() != imgui_)
         throw std::logic_error("Aurelia: current ImGuiContext does not match");
-    if (layout_.depth() != 0 || !panelScrollFrames_.empty())
+    if (layout_.depth() != 0 || !scroll_.panelScrollFrames.empty())
         throw std::logic_error("Aurelia: unbalanced panels from prior frame");
     if (windowOpen_) throw std::logic_error("Aurelia: unbalanced Window from prior frame");
     if (activeContext) throw std::logic_error("Aurelia: another context is already active");
@@ -806,54 +826,56 @@ void AureliaContext::beginFrame() {
     popupMotions_.beginFrame(motionDelta);
     notifications_.tick(ImGui::GetIO().DeltaTime);
     if (frameWidgetIds_) frameWidgetIds_->ids.clear();
-    if (dragEdit_.seen != frameSerial_) dragEdit_ = {};
-    if (selectFrame_ != frameSerial_) activeSelect_ = 0;
+    if (editing_.dragEdit.seen != frameSerial_) editing_.dragEdit = {};
+    if (editing_.selectFrame != frameSerial_) editing_.activeSelect = 0;
     ++frameSerial_;
     routeScrollWheel();
     slotSequence_ = 0;
-    ++numericFrame_;
-    if (numericFrame_ % 240 == 0) {
+    if (frameSerial_ % 240 == 0) {
         const auto expired = [this](const auto& entry) {
-            return numericFrame_ - entry.second.lastSeen > 180;
+            return frameSerial_ - entry.second.lastSeen > 180;
         };
-        std::erase_if(panelScrollStates_, expired);
-        std::erase_if(numericEdits_, expired);
-        std::erase_if(windowDragStates_, expired);
-        std::erase_if(scrollAreas_,[this](const auto& entry) {
+        std::erase_if(scroll_.panelScrollStates, expired);
+        std::erase_if(editing_.numericEdits, expired);
+        std::erase_if(windows_.windowDragStates, expired);
+        std::erase_if(scroll_.scrollAreas,[this](const auto& entry) {
             return frameSerial_ - entry.second.lastSeen > 180;
         });
     }
-    keybindSeenThisFrame_ = false;
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) rangeActiveId_ = 0;
+    editing_.keybindSeenThisFrame = false;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) editing_.rangeActiveId = 0;
     activeContext = this;
     frameActive_ = true;
+    if (inspector_) inspector_->begin(ImGui::GetFrameCount());
 }
 
 void AureliaContext::endFrame() {
     if (painting_) throw std::logic_error("Aurelia: renderers cannot end a frame");
     requireFrame();
-    if (layout_.depth() != 0 || !panelScrollFrames_.empty())
+    if (layout_.depth() != 0 || !scroll_.panelScrollFrames.empty())
         throw std::logic_error("Aurelia: missing endPanel() call");
     if (windowOpen_) throw std::logic_error("Aurelia: missing endWindow() call");
-    if (dockSpaceOpen_) throw std::logic_error("Aurelia: unclosed dockSpace scope");
+    if (windows_.dockSpaceOpen) throw std::logic_error("Aurelia: unclosed dockSpace scope");
     if (scoped_ && !scoped_->stack.empty()) throw std::logic_error("Aurelia: unclosed scope");
-    if (!keybindSeenThisFrame_) capturingKeybind_ = 0;
+    if (!editing_.keybindSeenThisFrame) editing_.capturingKeybind = 0;
+    if (inspector_) inspector_->end(animations_);
     frameActive_ = false;
     activeContext = nullptr;
 }
 
 void AureliaContext::cancelFrame() noexcept {
     if (painting_ || !frameActive_ || ImGui::GetCurrentContext() != imgui_) return;
-    while (!panelScrollFrames_.empty()) {
-        if (panelScrollFrames_.back().owner != imgui_->CurrentWindow) return;
+    while (!scroll_.panelScrollFrames.empty()) {
+        if (scroll_.panelScrollFrames.back().owner != imgui_->CurrentWindow) return;
         closePanel();
     }
     if (windowOpen_ && windowOwner_ != imgui_->CurrentWindow) return;
     unwindWindowScopes();
     if (windowOpen_) endWindow();
-    dockSpaceOpen_ = false;
-    dockRegion_ = 0;
-    if (!keybindSeenThisFrame_) capturingKeybind_ = 0;
+    windows_.dockSpaceOpen = false;
+    windows_.dockRegion = 0;
+    if (!editing_.keybindSeenThisFrame) editing_.capturingKeybind = 0;
+    if (inspector_) inspector_->end(animations_);
     frameActive_ = false;
     activeContext = nullptr;
 }
@@ -950,11 +972,11 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
     if (options.draggable || options.resizable) {
         // Keyed state is owned by the Aurelia context, not by the painter.
         // Never derive IDs from the current frame number or window position.
-        auto [it, inserted] = windowDragStates_.try_emplace(
+        auto [it, inserted] = windows_.windowDragStates.try_emplace(
             id, WindowDragState{options.bounds.min, size, false});
         (void)inserted;
         drag = &it->second;
-        drag->lastSeen = numericFrame_;
+        drag->lastSeen = frameSerial_;
         if (options.resizable && !sized) size = drag->size;
         if (options.draggable && drag->dragging && !imgui_->IO.AppFocusLost && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             const auto mouse = ImGui::GetMousePos();
@@ -970,7 +992,7 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
             drag->position = clampWindowPosition(drag->position, size, viewport);
         position = drag->position;
     } else {
-        windowDragStates_.erase(id);
+        windows_.windowDragStates.erase(id);
     }
 
     // The actual UV is calculated after Begin() from ImGui's pixel-rounded
@@ -1012,6 +1034,7 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
     ImGui::PopStyleColor();
     windowOpen_ = true;
     windowOwner_ = imgui_->CurrentWindow;
+    if (inspector_) inspectWindow(windowOwner_,options.title);
     windowSerial_ = ++scopeSerial_;
     if (visible) {
         const ImVec2 pos = ImGui::GetWindowPos();
@@ -1041,7 +1064,7 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
             handle = {{pos.x + padding, pos.y + 7.0f * scale_},
                       {pos.x + actualSize.x - padding - (options.open ? 30.0f*scale_ : 0.0f),
                        pos.y + headerHeight - 5.0f * scale_}};
-            ImGui::PushID(&windowDragStates_);
+            ImGui::PushID(&windows_.windowDragStates);
             if (handle.width() > 0.0f && handle.height() > 0.0f) {
                 ImGui::SetCursorScreenPos(handle.min);
                 if (options.draggable) {
@@ -1092,10 +1115,11 @@ bool AureliaContext::beginWindow(const char* id, const WindowOptions& requested)
 void AureliaContext::endWindow() {
     if (painting_) throw std::logic_error("Aurelia: renderers cannot change window or panel scopes");
     requireFrame();
-    if (!windowOpen_ || windowOwner_ != imgui_->CurrentWindow || !panelScrollFrames_.empty())
+    if (!windowOpen_ || windowOwner_ != imgui_->CurrentWindow || !scroll_.panelScrollFrames.empty())
         throw std::logic_error("Aurelia: endWindow requires matching Begin and closed panels");
     if (scoped_ && !scoped_->stack.empty() && scoped_->stack.back().owner == imgui_->CurrentWindow)
         throw std::logic_error("Aurelia: close scopes before ending a window");
+    if (inspector_) inspectWindow(windowOwner_);
     if (rootLayout_) { layout_.pop(); rootLayout_ = false; }
     ImGui::End();
     if (appWindowFont_) ImGui::PopFont();
@@ -1130,7 +1154,7 @@ void validateTheme(const Theme& theme, float scale) {
     }
     if (!std::isfinite(theme.motion.speed) || theme.motion.speed <= 0 || theme.motion.speed > 4)
         throw std::invalid_argument("Aurelia: motion speed must be in (0,4]");
-    scroll::validate(theme.scrollbar, scale);
+    Scroll::validate(theme.scrollbar, scale);
 }
 } // namespace
 
@@ -1189,7 +1213,7 @@ bool AureliaContext::beginPanel(const char* id, ImVec2 size, ScrollbarOptions sc
     if (!id || !*id) throw std::invalid_argument("Aurelia: panel needs a nonempty ID");
     if (!std::isfinite(size.x) || !std::isfinite(size.y) || size.x < 0.0f || size.y < 0.0f)
         throw std::invalid_argument("Aurelia: panel size must be finite and non-negative");
-    if (scrollbar.custom || scrollbar.smoothWheel) scroll::validate(theme_.scrollbar,scale_);
+    if (scrollbar.custom || scrollbar.smoothWheel) Scroll::validate(theme_.scrollbar,scale_);
 
     const ImVec2 available = ImGui::GetContentRegionAvail();
     const bool nested = layout_.depth() != 0;
@@ -1229,17 +1253,18 @@ bool AureliaContext::beginPanel(const char* id, ImVec2 size, ScrollbarOptions sc
     if (scrollbar.custom) { ImGui::PopStyleColor(4); ImGui::PopStyleVar(); }
     ImGui::PopStyleVar();
 
+    if (inspector_) inspectWindow(imgui_->CurrentWindow,id);
     const ImVec2 childCursor = ImGui::GetCursorScreenPos();
     const ImVec2 childAvail = ImGui::GetContentRegionAvail();
     const ImVec2 childPadding{theme_.metrics.paddingX * scale_, theme_.metrics.paddingY * scale_};
     try {
-        panelScrollFrames_.push_back({childId,scrollbar,visible,++scopeSerial_,imgui_->CurrentWindow});
+        scroll_.panelScrollFrames.push_back({childId,scrollbar,visible,++scopeSerial_,imgui_->CurrentWindow});
         try {
             layout_.push({childCursor, {childCursor.x + (std::max)(0.0f, childAvail.x),
                                        childCursor.y + (std::max)(0.0f, childAvail.y)}},
                          childPadding, theme_.metrics.itemSpacing * scale_);
         } catch (...) {
-            panelScrollFrames_.pop_back();
+            scroll_.panelScrollFrames.pop_back();
             throw;
         }
     } catch (...) {
@@ -1252,9 +1277,9 @@ bool AureliaContext::beginPanel(const char* id, ImVec2 size, ScrollbarOptions sc
 void AureliaContext::endPanel() {
     if (painting_) throw std::logic_error("Aurelia: renderers cannot change window or panel scopes");
     requireFrame();
-    if (panelScrollFrames_.empty() || panelScrollFrames_.back().owner != imgui_->CurrentWindow)
+    if (scroll_.panelScrollFrames.empty() || scroll_.panelScrollFrames.back().owner != imgui_->CurrentWindow)
         throw std::logic_error("Aurelia: no current panel to end");
-    if (panelScrollFrames_.back().scrollArea)
+    if (scroll_.panelScrollFrames.back().scrollArea)
         throw std::logic_error("Aurelia: finish this scroll area through its scope");
     if (scoped_ && !scoped_->stack.empty() && scoped_->stack.back().owner == imgui_->CurrentWindow)
         throw std::logic_error("Aurelia: close scopes before ending a panel");
@@ -1262,10 +1287,10 @@ void AureliaContext::endPanel() {
         AureliaContext& context;
         ~ClosePanel() { context.closePanel(); }
     } close{*this};
-    const PanelScrollFrame panel=panelScrollFrames_.back();
+    const PanelScrollFrame panel=scroll_.panelScrollFrames.back();
     if (panel.visible && (panel.options.custom || panel.options.smoothWheel)) {
-        auto& state=panelScrollStates_[panel.id];
-        state.lastSeen=numericFrame_;
+        auto& state=scroll_.panelScrollStates[panel.id];
+        state.lastSeen=frameSerial_;
         const auto& style=theme_.scrollbar;
         const float s=scale_;
         const float maxScroll=(std::max)(0.0f,ImGui::GetScrollMaxY());
@@ -1292,7 +1317,7 @@ void AureliaContext::endPanel() {
                 const auto& io=ImGui::GetIO();
                 if (windowHovered && !io.KeyCtrl && !io.KeyShift && io.MouseWheel!=0.0f)
                     state.target=(std::clamp)(state.target-io.MouseWheel*style.wheelStep*s,0.0f,maxScroll);
-                const float next=scroll::approach(current,state.target,io.DeltaTime,theme_.motion.enabled ? style.smoothSeconds : 0.0f);
+                const float next=Scroll::approach(current,state.target,io.DeltaTime,theme_.motion.enabled ? style.smoothSeconds : 0.0f);
                 if (std::abs(next-current)>0.05f || std::abs(state.target-current)>0.05f)
                     ImGui::SetScrollY(next);
             }
@@ -1301,13 +1326,13 @@ void AureliaContext::endPanel() {
             const float fadeTarget=maxScroll<=0.0f ? 0.0f :
                 nearTrack || state.dragging ? style.hoverOpacity :
                 panel.options.alwaysVisible || windowHovered ? style.idleOpacity : 0.0f;
-            state.opacity=scroll::approach(state.opacity,fadeTarget,ImGui::GetIO().DeltaTime,theme_.motion.enabled ? style.fadeSeconds : 0.0f);
-            state.thickness=scroll::approach(state.thickness,
+            state.opacity=Scroll::approach(state.opacity,fadeTarget,ImGui::GetIO().DeltaTime,theme_.motion.enabled ? style.fadeSeconds : 0.0f);
+            state.thickness=Scroll::approach(state.thickness,
                 (nearTrack || state.dragging ? style.hoverThumbWidth : style.thumbWidth)*s,
                 ImGui::GetIO().DeltaTime,theme_.motion.enabled ? style.fadeSeconds : 0.0f);
             const float inset=style.endInset*s;
             const float trackHeight=(std::max)(0.0f,size.y-2*inset);
-            const auto thumb=scroll::thumb(trackHeight,maxScroll,current,trackHeight,
+            const auto thumb=Scroll::thumb(trackHeight,maxScroll,current,trackHeight,
                                            style.minThumbLength*s);
             if (thumb.length>0.0f && state.opacity>0.005f) {
                 const float center=xRight-gutter*0.5f;
@@ -1334,7 +1359,7 @@ void AureliaContext::endPanel() {
 
 void AureliaContext::closePanel() noexcept {
     unwindWindowScopes();
-    panelScrollFrames_.pop_back();
+    scroll_.panelScrollFrames.pop_back();
     layout_.pop();
     ImGui::EndChild();
 }
@@ -1366,6 +1391,7 @@ Response AureliaContext::buttonItem(const char* label, ButtonOptions options, fl
     if (bounds.width() > 0 && !options.tooltip.empty()) tooltip(options.tooltip);
     auto response = input.response;
     response.clicked = input.pressed;
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
 
@@ -1397,6 +1423,7 @@ Response AureliaContext::toggleItem(const char* label, bool* value, bool checkbo
     paint(renderers_.toggle,painter, TogglePaintData{id, bounds, control, visibleLabel(label), *value, state, hover, progress, checkbox,input.disabled});
     auto response = input.response;
     response.changed = response.committed = input.pressed;
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
 
@@ -1548,6 +1575,7 @@ Response AureliaContext::selectionRow(const char* label, bool selected) {
     paint(renderers_.selection,painter,SelectionPaintData{id,bounds,visibleLabel(label),state,hover,active,input.disabled});
     auto response = input.response;
     response.clicked = input.pressed;
+    if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
 
@@ -1595,4 +1623,4 @@ void AureliaContext::drawNotifications(Rect viewport) {
     }
 }
 
-} // namespace aurelia
+} // namespace Aurelia

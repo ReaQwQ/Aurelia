@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Aurelia VERSION 0.3.0 LANGUAGES CXX)
+project(Aurelia VERSION 0.4.0 LANGUAGES CXX)
 
 set(AURELIA_IMGUI_DIR "" CACHE PATH "Optional path to a Dear ImGui v1.92.9b checkout")
 set(AURELIA_IMGUI_TARGET "" CACHE STRING "Existing Dear ImGui v1.92.9b target")
@@ -15,7 +15,6 @@ if(AURELIA_WINDOWS_DEFAULT AND AURELIA_ENABLE_D3D11_EFFECTS AND NOT AURELIA_IMGU
 endif()
 option(AURELIA_BUILD_EXAMPLE "Build the Win32 + D3D11 example" ${AURELIA_EXAMPLE_DEFAULT})
 option(AURELIA_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
-option(AURELIA_ENABLE_SVG "Build optional SVG support" OFF)
 option(AURELIA_ENABLE_GPU_SMOKE "Include native D3D11 startup smoke test (Windows only)" OFF)
 option(AURELIA_IMGUI_DOCKING "Use Dear ImGui v1.92.9b-docking (also supports multi-viewports)" OFF)
 
@@ -91,14 +90,18 @@ endfunction()
 
 # Share the planner with backend-only consumers.
 add_library(aurelia_effects_plan STATIC
-    src/Aurelia/Renderer/effect_plan.cpp
-    src/Aurelia/Renderer/composition_plan.cpp)
+    src/Aurelia/Renderer/effects.cpp)
 add_library(Aurelia::EffectsPlan ALIAS aurelia_effects_plan)
 target_compile_features(aurelia_effects_plan PUBLIC cxx_std_20)
 aurelia_public_headers(aurelia_effects_plan)
 
 add_library(aurelia STATIC
     src/Aurelia/context.cpp
+    src/Aurelia/input.cpp
+    src/Aurelia/Layout/virtual.cpp
+    src/Aurelia/Style/motion.cpp
+    src/Aurelia/Extensions/inspector.cpp
+    src/Aurelia/Extensions/markdown.cpp
     src/Aurelia/controls.cpp
     src/Aurelia/controls_ui.cpp
     src/Aurelia/animation.cpp
@@ -133,9 +136,20 @@ else()
     target_link_libraries(aurelia PUBLIC aurelia_imgui)
 endif()
 
-if(AURELIA_ENABLE_SVG)
-    include(cmake/AureliaSvg.cmake)
-endif()
+include(cmake/AureliaSvg.cmake)
+
+include(FetchContent)
+FetchContent_Declare(aurelia_md4c
+    GIT_REPOSITORY https://github.com/mity/md4c.git
+    GIT_TAG release-0.5.3
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR aurelia-private-parser)
+FetchContent_MakeAvailable(aurelia_md4c)
+target_sources(aurelia PRIVATE "${aurelia_md4c_SOURCE_DIR}/src/md4c.c")
+set_source_files_properties("${aurelia_md4c_SOURCE_DIR}/src/md4c.c" PROPERTIES COMPILE_DEFINITIONS "md_parse=aurelia_md_parse")
+target_include_directories(aurelia PRIVATE "${aurelia_md4c_SOURCE_DIR}/src")
+install(FILES "${aurelia_md4c_SOURCE_DIR}/LICENSE.md"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/Aurelia" RENAME MD4C-LICENSE.md)
 
 # Keep Windows graphics dependencies out of the core.
 if(AURELIA_ENABLE_D3D11_EFFECTS)
@@ -167,11 +181,7 @@ if(AURELIA_BUILD_EXAMPLE)
     )
     target_include_directories(aurelia_example PRIVATE "${AURELIA_IMGUI_SOURCE}/backends")
     target_link_libraries(aurelia_example PRIVATE Aurelia::Aurelia Aurelia::EffectsD3D11 d3d11 dxgi dwmapi imm32)
-    if(AURELIA_ENABLE_SVG)
-        target_sources(aurelia_example PRIVATE examples/win32_dx11/svg_gallery.cpp)
-        target_link_libraries(aurelia_example PRIVATE aurelia::svg)
-        target_compile_definitions(aurelia_example PRIVATE AURELIA_EXAMPLE_SVG)
-    endif()
+    target_sources(aurelia_example PRIVATE examples/win32_dx11/svg_gallery.cpp)
 endif()
 
 if(AURELIA_BUILD_TESTS)
@@ -317,25 +327,20 @@ if(AURELIA_BUILD_TESTS)
     target_link_libraries(aurelia_lifecycle_tests PRIVATE aurelia::aurelia)
     add_test(NAME aurelia_lifecycle_tests COMMAND aurelia_lifecycle_tests)
 
-    if(AURELIA_ENABLE_SVG)
-        add_executable(aurelia_svg_tests tests/Extensions/svg_tests.cpp)
-        target_link_libraries(aurelia_svg_tests PRIVATE aurelia::svg)
-        add_test(NAME aurelia_svg_tests COMMAND aurelia_svg_tests)
-        if(AURELIA_ENABLE_D3D11_EFFECTS)
-            add_executable(aurelia_svg_dx11_tests tests/Extensions/svg_dx11_tests.cpp)
-            target_include_directories(aurelia_svg_dx11_tests PRIVATE examples/win32_dx11)
-            target_link_libraries(aurelia_svg_dx11_tests PRIVATE aurelia::svg d3d11)
-            add_test(NAME aurelia_svg_dx11_tests COMMAND aurelia_svg_dx11_tests)
-        endif()
+    add_executable(aurelia_svg_tests tests/Extensions/svg_tests.cpp)
+    target_link_libraries(aurelia_svg_tests PRIVATE aurelia::svg)
+    add_test(NAME aurelia_svg_tests COMMAND aurelia_svg_tests)
+    if(AURELIA_ENABLE_D3D11_EFFECTS)
+        add_executable(aurelia_svg_dx11_tests tests/Extensions/svg_dx11_tests.cpp)
+        target_include_directories(aurelia_svg_dx11_tests PRIVATE examples/win32_dx11)
+        target_link_libraries(aurelia_svg_dx11_tests PRIVATE aurelia::svg d3d11)
+        add_test(NAME aurelia_svg_dx11_tests COMMAND aurelia_svg_dx11_tests)
     endif()
 
     if(WIN32)
         add_library(aurelia_test_plugin SHARED tests/Embedding/plugin.cpp)
         target_link_libraries(aurelia_test_plugin PRIVATE aurelia::aurelia)
-        if(AURELIA_ENABLE_SVG)
-            target_link_libraries(aurelia_test_plugin PRIVATE aurelia::svg)
-            target_compile_definitions(aurelia_test_plugin PRIVATE AURELIA_TEST_SVG)
-        endif()
+        target_compile_definitions(aurelia_test_plugin PRIVATE AURELIA_TEST_SVG)
         add_executable(aurelia_dll_reload_tests tests/Embedding/plugin_host.cpp)
         if(MINGW)
             target_link_options(aurelia_dll_reload_tests PRIVATE -municode)
@@ -363,6 +368,10 @@ if(AURELIA_BUILD_TESTS)
     add_test(NAME aurelia_workspace_tests COMMAND aurelia_workspace_tests)
     set_tests_properties(aurelia_workspace_tests PROPERTIES TIMEOUT 20)
 
+    add_executable(aurelia_productivity_tests tests/Extensions/productivity_tests.cpp)
+    target_link_libraries(aurelia_productivity_tests PRIVATE aurelia::aurelia)
+    add_test(NAME aurelia_productivity_tests COMMAND aurelia_productivity_tests)
+
     get_property(AURELIA_TEST_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(target IN LISTS AURELIA_TEST_TARGETS)
         if(target MATCHES "^aurelia_(.*tests|smoke)$")
@@ -377,6 +386,13 @@ if(AURELIA_BUILD_TESTS)
     if(AURELIA_ENABLE_GPU_SMOKE)
         add_test(NAME aurelia_gpu_smoke COMMAND $<TARGET_FILE:aurelia_example> --smoke)
         add_test(NAME aurelia_gpu_smoke_no_blur COMMAND $<TARGET_FILE:aurelia_example> --smoke --no-blur)
+        add_test(NAME aurelia_gpu_smoke_legacy COMMAND $<TARGET_FILE:aurelia_example> --smoke --legacy-swap-chain)
+        set_tests_properties(aurelia_gpu_smoke_legacy PROPERTIES TIMEOUT 30)
+        if(AURELIA_IMGUI_DOCKING)
+            add_test(NAME aurelia_gpu_smoke_viewports COMMAND $<TARGET_FILE:aurelia_example>
+                --smoke --workspace --viewports --no-auto-merge --require-viewports)
+            set_tests_properties(aurelia_gpu_smoke_viewports PROPERTIES TIMEOUT 30)
+        endif()
         set_tests_properties(aurelia_gpu_smoke aurelia_gpu_smoke_no_blur PROPERTIES TIMEOUT 30)
     endif()
 endif()
@@ -402,7 +418,7 @@ install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/Aurelia")
 install(EXPORT AureliaTargets NAMESPACE aurelia:: DESTINATION "${AURELIA_PACKAGE_DIR}")
 configure_package_config_file(cmake/AureliaConfig.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/AureliaConfig.cmake"
-    INSTALL_DESTINATION "${AURELIA_PACKAGE_DIR}")
+    INSTALL_DESTINATION "${AURELIA_PACKAGE_DIR}" PATH_VARS CMAKE_INSTALL_DATADIR)
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/AureliaConfigVersion.cmake"
     COMPATIBILITY SameMinorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/AureliaConfig.cmake"

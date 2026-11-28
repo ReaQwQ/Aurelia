@@ -3,8 +3,8 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
-using namespace aurelia;
-using namespace aurelia::layout;
+using namespace Aurelia;
+using namespace Aurelia::Layout;
 namespace {
 void check(bool v,const char* why){if(!v)throw std::runtime_error(why);}
 void near(float a,float b,const char* why){check(std::abs(a-b)<0.02f,why);}

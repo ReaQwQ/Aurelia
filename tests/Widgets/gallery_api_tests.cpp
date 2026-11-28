@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <string>
 
-using namespace aurelia;
+using namespace Aurelia;
 
 namespace {
 ImVec2 center() {

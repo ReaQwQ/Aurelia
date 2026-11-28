@@ -1,9 +1,9 @@
 #include <aurelia.hpp>
 
 namespace {
-aurelia::AureliaContext* context = nullptr;
+Aurelia::AureliaContext* context = nullptr;
 #ifdef AURELIA_TEST_SVG
-aurelia::SvgHandle svg;
+Aurelia::SvgHandle svg;
 int releases = 0;
 #endif
 }
@@ -11,14 +11,14 @@ int releases = 0;
 extern "C" __declspec(dllexport) int initializePlugin(ImGuiContext* borrowed) noexcept {
     if (context) return 0;
     try {
-        auto* instance = new aurelia::AureliaContext();
+        auto* instance = new Aurelia::AureliaContext();
         try {
             instance->initialize(borrowed);
             instance->notify("Plugin is ready");
 #ifdef AURELIA_TEST_SVG
             releases = 0;
             instance->svg().setTextureBackend({
-                nullptr, [](void*, aurelia::SvgBitmap) noexcept -> ImTextureID { return 101; },
+                nullptr, [](void*, Aurelia::SvgBitmap) noexcept -> ImTextureID { return 101; },
                 [](void*, ImTextureID id) noexcept { if (id == 101) ++releases; }});
             svg = instance->svg().load(R"(<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>)");
             if (!svg) { delete instance; return 0; }
@@ -48,7 +48,7 @@ extern "C" __declspec(dllexport) int drawPlugin() noexcept {
     }
     int result = 0;
     try {
-        aurelia::AureliaContext::FrameScope frame(*context);
+        Aurelia::AureliaContext::FrameScope frame(*context);
         context->drawNotifications({{0, 0}, {640, 480}});
         result = 1;
 #ifdef AURELIA_TEST_SVG

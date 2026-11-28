@@ -4,7 +4,7 @@
 #include <cmath>
 
 namespace {
-using namespace aurelia;
+using namespace Aurelia;
 
 template<class F>
 void frame(Context& ui, F&& body, float dt = 1.0f/60, ImVec2 display = {960,720}) {

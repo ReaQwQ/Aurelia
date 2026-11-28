@@ -5,7 +5,7 @@
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
-using namespace aurelia;
+using namespace Aurelia;
 template<class F> bool fails(F&& f) {try {f();}catch(const std::exception&){return true;}return false;}
 int main() {
     ToastManager t;

@@ -6,7 +6,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace aurelia::controls {
+namespace Aurelia::Controls {
 void validateDecimals(int decimals) {
     if (decimals < 0 || decimals > 6)
         throw std::invalid_argument("Aurelia: decimals must be in [0,6]");
@@ -75,4 +75,4 @@ Range setHandle(Range values, Handle handle, float value, float minimum, float m
     else values.high = (std::clamp)(value,values.low,maximum);
     return values;
 }
-} // namespace aurelia::controls
+} // namespace Aurelia::Controls

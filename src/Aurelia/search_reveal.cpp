@@ -3,7 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace aurelia::search {
+namespace Aurelia::Search {
 Span centered(float center, float fullWidth, float progress) {
     if (!std::isfinite(center) || !std::isfinite(fullWidth) ||
         !std::isfinite(progress) || fullWidth < 0 || progress < 0 || progress > 1)
@@ -34,4 +34,4 @@ bool matches(std::string_view text, std::string_view query) noexcept {
     }
     return false;
 }
-} // namespace aurelia::search
+} // namespace Aurelia::Search

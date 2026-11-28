@@ -15,7 +15,7 @@ template<class Fn> void rejects(Fn fn) {
 }
 
 int main() {
-    using namespace aurelia;
+    using namespace Aurelia;
     constexpr float eps=0.00001f;
     const Rect viewport{{25.0f,40.0f},{825.0f,640.0f}};
     const ImVec2 size{250,150};

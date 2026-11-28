@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace aurelia {
+namespace Aurelia {
 
 // A vertical stack: bounds and padding are physical pixels, in screen coordinates.
 // Items have spacing BETWEEN them; trailing spacing is never emitted.
@@ -40,4 +40,4 @@ private:
     std::vector<Frame> stack_;
 };
 
-} // namespace aurelia
+} // namespace Aurelia

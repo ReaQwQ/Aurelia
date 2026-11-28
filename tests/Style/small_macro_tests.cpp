@@ -14,7 +14,7 @@
 #include <cassert>
 
 int main() {
-    aurelia::Theme theme{};
+    Aurelia::Theme theme{};
     assert(theme.typography.smallText == 11.5f);
     assert(theme.typography.heading > theme.typography.smallText);
 }

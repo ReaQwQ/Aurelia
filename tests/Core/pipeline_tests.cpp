@@ -12,7 +12,7 @@ bool rejects(F&& fn) {
 }
 
 int main() {
-    using namespace aurelia;
+    using namespace Aurelia;
     auto* host = ImGui::CreateContext();
     auto* borrowed = ImGui::CreateContext();
     ImGui::SetCurrentContext(host);

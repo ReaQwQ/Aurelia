@@ -102,3 +102,7 @@ See [build and backend options](integration.md#existing-cmake-application) for t
 A painter can draw using its PaintContext, read the current theme, and generate native ImGui draw items with balanced stacks. It must not submit new Aurelia controls, replace renderers, close scopes, or tear down the context while painting. The framework still calls custom painters when built-in paint would be clipped. The exact v1.92.9b ImGui internal structures used to preserve the logical tooltip target, inherited disabled state and text edit baseline are confined to the Aurelia implementation. Public headers use Dear ImGui's public interface.
 
 Aurelia is UI-thread confined. Keep the selected ImGui context current for the whole scope. Hosts must keep borrowed ImGui contexts, font atlases and backend resources alive until their corresponding teardown. Rebuild the library and all EXEs/DLLs for the Response returns and changed layouts. Keep CRT, ImGui compile options and compiler-compatible ABI consistent across DLLs. See [backend and DLL integration](integration.md#dlls-and-threads) and the [original style and font recipes](guide.md).
+
+## v0.4
+
+See [Productivity APIs](productivity.md) for virtualized layout, motion, shortcuts, history, Markdown, and Inspector. See [Migrating from v0.3](migration-0.4.md) for canonical names, direct include paths, and packaging.

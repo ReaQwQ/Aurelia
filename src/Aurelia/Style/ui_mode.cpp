@@ -1,5 +1,5 @@
 #include <Aurelia/Style/ui_mode.hpp>
-namespace aurelia {
+namespace Aurelia {
 Theme makeModeTheme(UIMode mode) {
     Theme theme{};
     if (mode == UIMode::Classic) {
@@ -92,4 +92,4 @@ Theme makeTheme(ThemePreset preset) {
     }
     return theme;
 }
-} // namespace aurelia
+} // namespace Aurelia

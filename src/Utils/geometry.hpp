@@ -4,7 +4,7 @@
 #include <cmath>
 #include <string_view>
 
-namespace aurelia {
+namespace Aurelia {
 
 // All geometry uses screen-space pixels, matching ImDrawList and ImGui cursor positions.
 struct Circle { ImVec2 center{}; float radius = 0.0f; };
@@ -44,4 +44,16 @@ struct TextGeometry { ImVec2 position{}; std::string_view value{}; };
 [[nodiscard]] inline Rect rightPx(Rect r, float width) noexcept {
     r.min.x = (std::max)(r.min.x,r.max.x-(std::max)(0.0f,width)); return r;
 }
-} // namespace aurelia
+} // namespace Aurelia
+
+namespace Aurelia::Utils {
+using ::Aurelia::Rect;
+using ::Aurelia::contains;
+using ::Aurelia::Circle;
+using ::Aurelia::Triangle;
+using ::Aurelia::TextGeometry;
+using ::Aurelia::intersect;
+using ::Aurelia::inset;
+using ::Aurelia::expanded;
+using ::Aurelia::rightPx;
+}

@@ -14,7 +14,7 @@ int main() {
         return result;
     };
     auto first = device();
-    aurelia::AureliaContext ui;
+    Aurelia::AureliaContext ui;
     ui.initialize();
     ImGui::SetCurrentContext(ui.imguiContext());
     auto& io = ImGui::GetIO();
@@ -24,8 +24,8 @@ int main() {
     const auto handle = ui.svg().load(R"(<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>)");
     assert(handle);
     const auto check = [&](ID3D11Device* expected) {
-        ui.svg().setTextureBackend(svgTextureBackend(expected));
-        ui.renderFrame([] {}, [&](aurelia::AureliaContext& frame) {
+        ui.svg().setTextureBackend(Aurelia::Extensions::SVG::D3D11::textureBackend(expected));
+        ui.renderFrame([] {}, [&](Aurelia::AureliaContext& frame) {
             frame.foreground().svg(handle, {{10,10},{30,30}});
         }, [&](ImDrawData& data) {
             assert(data.TotalVtxCount == 4 && data.TotalIdxCount == 6);

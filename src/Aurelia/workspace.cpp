@@ -9,7 +9,7 @@
 #error AURELIA_IMGUI_DOCKING requires Dear ImGui v1.92.9b-docking headers and library
 #endif
 
-namespace aurelia {
+namespace Aurelia {
 namespace {
 
 class CurrentContext {
@@ -132,7 +132,7 @@ void buildDockLayout(ImGuiID root, ImVec2 pos, ImVec2 size, ImGuiDockNodeFlags f
 
 ImGuiMouseCursor AureliaContext::resizeTopCorner(ImGuiID id, ImVec2 minimum, ImVec2 maximum) {
     auto& g = *imgui_;
-    auto& drag = cornerResize_;
+    auto& drag = windows_.cornerResize;
     const bool held = drag.window == id && g.ActiveId == drag.grip;
     auto* window = held ? g.ActiveIdWindow : g.HoveredWindow;
     if (!window || window->ID != id || !window->WasActive || window->Collapsed || !g.IO.ConfigWindowsResizeFromEdges ||
@@ -199,10 +199,10 @@ bool AureliaContext::beginAppWindow(const char* title, const AppWindowOptions& o
         throw std::logic_error("Aurelia: app windows must be submitted between other windows");
     if (!title || !*title) throw std::invalid_argument("Aurelia: missing window title");
     const ImGuiID id = stableId(options.id.empty() ? std::string_view(title) : options.id);
-    auto visible = windowVisibility_.find(id);
-    if (options.closable || options.visible) visible = windowVisibility_.try_emplace(id,true).first;
+    auto visible = windows_.windowVisibility.find(id);
+    if (options.closable || options.visible) visible = windows_.windowVisibility.try_emplace(id,true).first;
     if (options.visible) visible->second = *options.visible;
-    if (visible != windowVisibility_.end() && !visible->second) return false;
+    if (visible != windows_.windowVisibility.end() && !visible->second) return false;
 
     const auto& m = theme_.metrics;
     const ImVec2 padding = dimensions(options.padding.value_or(ImVec2{m.paddingX,m.paddingY}),scale_);
@@ -234,8 +234,8 @@ bool AureliaContext::beginAppWindow(const char* title, const AppWindowOptions& o
     const char* label = title;
     if (!options.id.empty()) {
         const std::string_view caption(title);
-        windowLabel_.assign(caption.substr(0,caption.find("##"))).append("###").append(options.id);
-        label = windowLabel_.c_str();
+        windows_.windowLabel.assign(caption.substr(0,caption.find("##"))).append("###").append(options.id);
+        label = windows_.windowLabel.c_str();
     }
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_None;
@@ -257,13 +257,13 @@ bool AureliaContext::beginAppWindow(const char* title, const AppWindowOptions& o
 
     const unsigned optOut = (!options.persistPosition ? 1u : 0u) | (!options.persistSize ? 2u : 0u);
     if (optOut == 3 && !dockable) flags |= ImGuiWindowFlags_NoSavedSettings;
-    if (optOut) windowGeometryOptOut_.insert_or_assign(id,optOut);
-    else if (!windowGeometryOptOut_.empty()) windowGeometryOptOut_.erase(id);
+    if (optOut) windows_.windowGeometryOptOut.insert_or_assign(id,optOut);
+    else if (!windows_.windowGeometryOptOut.empty()) windows_.windowGeometryOptOut.erase(id);
 
 #if AURELIA_IMGUI_DOCKING
     if (!dockable) flags |= ImGuiWindowFlags_NoDocking;
     ImGuiWindowClass windowClass{};
-    windowClass.ClassId = options.dockRegion.empty() ? dockRegion_ : stableId(options.dockRegion);
+    windowClass.ClassId = options.dockRegion.empty() ? windows_.dockRegion : stableId(options.dockRegion);
     if (windowClass.ClassId && dockable) {
         windowClass.DockingAllowUnclassed = false;
         ImGui::SetNextWindowClass(&windowClass);
@@ -309,7 +309,7 @@ bool AureliaContext::beginAppWindow(const char* title, const AppWindowOptions& o
         if (floating) {
             const auto& next = imgui_->NextWindowData;
             const bool forced = options.applyGeometry || (corner != ImGuiMouseCursor_None &&
-                cornerResize_.window == id && cornerResize_.grip == imgui_->ActiveId);
+                windows_.cornerResize.window == id && windows_.cornerResize.grip == imgui_->ActiveId);
             const ImVec2 pos = previous && !forced ? previous->Pos :
                 (next.HasFlags & ImGuiNextWindowDataFlags_HasPos) ? next.PosVal : viewport->WorkPos;
             const ImVec2 size = options.fixedSize ? fixed :
@@ -346,6 +346,7 @@ bool AureliaContext::beginAppWindow(const char* title, const AppWindowOptions& o
 
     windowOpen_ = true;
     windowOwner_ = imgui_->CurrentWindow;
+    if (inspector_) inspectWindow(windowOwner_,title);
     windowOwner_->BgClickFlags &= ~ImGuiWindowBgClickFlags_Move;
     if (managedScroll)
         updateScroll(id,windowOwner_,nextScroll,options.horizontalScroll,true,step);
@@ -391,14 +392,14 @@ AureliaContext::DockSpaceScope::DockSpaceScope(AureliaContext& context, const ch
 
 AureliaContext::DockSpaceScope::~DockSpaceScope() noexcept {
     if (!lifetime_.expired() && context_.isCurrentFrame(frame_)) {
-        context_.dockRegion_ = 0;
-        context_.dockSpaceOpen_ = false;
+        context_.windows_.dockRegion = 0;
+        context_.windows_.dockSpaceOpen = false;
     }
 }
 
 bool AureliaContext::beginDockSpace(const char* id, const DockSpaceOptions& options) {
     requireFrame();
-    if (painting_ || windowOpen_ || layout_.depth() || dockSpaceOpen_)
+    if (painting_ || windowOpen_ || layout_.depth() || windows_.dockSpaceOpen)
         throw std::logic_error("Aurelia: dockSpace must be a top-level scope");
     const auto root = stableId(id ? std::string_view(id) : std::string_view{});
 #if AURELIA_IMGUI_DOCKING
@@ -422,7 +423,7 @@ bool AureliaContext::beginDockSpace(const char* id, const DockSpaceOptions& opti
         if (!options.allowUndock) flags |= ImGuiDockNodeFlags_NoUndocking;
         if (!options.resizeSplitters) flags |= ImGuiDockNodeFlags_NoResize;
         if (options.reset || !ImGui::DockBuilderGetNode(root))
-            buildDockLayout(root,pos,size,flags,options,windowLabel_);
+            buildDockLayout(root,pos,size,flags,options,windows_.windowLabel);
 
         ImGuiWindowClass windowClass{};
         windowClass.ClassId = options.restrictWindows ? root : 0;
@@ -443,15 +444,15 @@ bool AureliaContext::beginDockSpace(const char* id, const DockSpaceOptions& opti
         ImGui::DockSpace(root,{},visible ? flags : flags | ImGuiDockNodeFlags_KeepAliveOnly,&windowClass);
         ImGui::End();
         ImGui::PopFont();
-        dockRegion_ = windowClass.ClassId;
-        dockSpaceOpen_ = true;
+        windows_.dockRegion = windowClass.ClassId;
+        windows_.dockSpaceOpen = true;
         return true;
     }
 #else
     (void)root;
     (void)options;
 #endif
-    dockSpaceOpen_ = true;
+    windows_.dockSpaceOpen = true;
     return false;
 }
 
@@ -495,22 +496,22 @@ WorkspaceLayout AureliaContext::saveWorkspaceLayout() const {
     std::size_t size = 0;
     const char* ini = ImGui::SaveIniSettingsToMemory(&size);
     result.imguiIni.assign(ini,size);
-    result.visibility.reserve(windowVisibility_.size());
-    for (const auto& [id,visible] : windowVisibility_) result.visibility.push_back({id,visible});
+    result.visibility.reserve(windows_.windowVisibility.size());
+    for (const auto& [id,visible] : windows_.windowVisibility) result.visibility.push_back({id,visible});
     std::ranges::sort(result.visibility,{},&WindowVisibility::id);
     return result;
 }
 
 void AureliaContext::restoreWorkspaceLayout(const WorkspaceLayout& layout) {
     requireIdleContext();
-    decltype(windowVisibility_) visibility;
+    decltype(windows_.windowVisibility) visibility;
     visibility.reserve(layout.visibility.size());
     for (const auto& window : layout.visibility) visibility.insert_or_assign(window.id,window.visible);
     CurrentContext current(imgui_);
     struct Geometry { ImGuiWindow* window; ImVec2 pos, size; unsigned optOut; };
     std::vector<Geometry> geometry;
-    geometry.reserve(windowGeometryOptOut_.size());
-    for (const auto& [id,optOut] : windowGeometryOptOut_)
+    geometry.reserve(windows_.windowGeometryOptOut.size());
+    for (const auto& [id,optOut] : windows_.windowGeometryOptOut)
         if (auto* window = ImGui::FindWindowByID(id))
             geometry.push_back({window,window->Pos,window->SizeFull,optOut});
     ImGui::ClearIniSettings();
@@ -519,17 +520,17 @@ void AureliaContext::restoreWorkspaceLayout(const WorkspaceLayout& layout) {
         if (saved.optOut & 1u) ImGui::SetWindowPos(saved.window,saved.pos);
         if (saved.optOut & 2u) ImGui::SetWindowSize(saved.window,saved.size);
     }
-    windowVisibility_.swap(visibility);
+    windows_.windowVisibility.swap(visibility);
 }
 
 void AureliaContext::setWindowVisible(std::string_view id, bool visible) {
     if (!imgui_ || painting_) throw std::logic_error("Aurelia: cannot change window visibility");
-    windowVisibility_.insert_or_assign(stableId(id),visible);
+    windows_.windowVisibility.insert_or_assign(stableId(id),visible);
 }
 
 bool AureliaContext::windowVisible(std::string_view id) const {
-    const auto it = windowVisibility_.find(stableId(id));
-    return it == windowVisibility_.end() || it->second;
+    const auto it = windows_.windowVisibility.find(stableId(id));
+    return it == windows_.windowVisibility.end() || it->second;
 }
 
-} // namespace aurelia
+} // namespace Aurelia

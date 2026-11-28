@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace aurelia::controls {
+namespace Aurelia::Controls {
 
 struct Range { float low = 0.0f, high = 0.0f; };
 enum class Handle : std::uint8_t { Low, High };
@@ -26,4 +26,4 @@ void validateDecimals(int decimals);
 void validateBounds(float minimum, float maximum);
 void validateRange(Range values, float minimum, float maximum);
 
-} // namespace aurelia::controls
+} // namespace Aurelia::Controls
