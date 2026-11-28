@@ -5,7 +5,7 @@
 #undef small
 #endif
 #define small char
-#include <Style/theme.hpp>
+#include <Aurelia/Style/theme.hpp>
 #undef small
 
 #ifdef NDEBUG

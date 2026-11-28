@@ -12,12 +12,12 @@
 #include <imgui_impl_win32.h>
 #include <aurelia.hpp>
 #include <cstdio>
-#include <Effects/D3D11/effect_backend.hpp>
+#include <Aurelia/Renderer/D3D11/effect_backend.hpp>
 #include "demo_ui.hpp"
 #include "backdrop.hpp"
 #ifdef AURELIA_EXAMPLE_SVG
 #include "svg_gallery.hpp"
-#include "svg_texture_dx11.hpp"
+#include <Aurelia/Extensions/SVG/D3D11/texture.hpp>
 #include <optional>
 #endif
 #include <algorithm>

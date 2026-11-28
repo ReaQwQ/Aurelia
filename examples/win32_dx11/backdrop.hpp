@@ -1,5 +1,5 @@
 #pragma once
-#include <Effects/D3D11/effect_backend.hpp>
+#include <Aurelia/Renderer/D3D11/effect_backend.hpp>
 #include <string>
 
 // An example-only, deterministic background scene. Host applications supply

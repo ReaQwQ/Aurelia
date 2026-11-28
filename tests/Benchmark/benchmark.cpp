@@ -20,12 +20,12 @@
 #include <malloc.h>
 #endif
 #ifdef AURELIA_BENCH_D3D11
-#include <Effects/D3D11/effect_backend.hpp>
+#include <Aurelia/Renderer/D3D11/effect_backend.hpp>
 #endif
 #ifdef AURELIA_BENCH_SVG
 #include <lunasvg.h>
 #ifdef AURELIA_BENCH_D3D11
-#include "svg_texture_dx11.hpp"
+#include <Aurelia/Extensions/SVG/D3D11/texture.hpp>
 #include <dxgi1_4.h>
 #endif
 #endif

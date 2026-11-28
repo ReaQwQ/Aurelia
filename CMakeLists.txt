@@ -91,31 +91,31 @@ endfunction()
 
 # Share the planner with backend-only consumers.
 add_library(aurelia_effects_plan STATIC
-    src/Effects/effect_plan.cpp
-    src/Effects/composition_plan.cpp)
+    src/Aurelia/Renderer/effect_plan.cpp
+    src/Aurelia/Renderer/composition_plan.cpp)
 add_library(Aurelia::EffectsPlan ALIAS aurelia_effects_plan)
 target_compile_features(aurelia_effects_plan PUBLIC cxx_std_20)
 aurelia_public_headers(aurelia_effects_plan)
 
 add_library(aurelia STATIC
-    src/Core/context.cpp
-    src/Controls/controls.cpp
-    src/Controls/controls_ui.cpp
-    src/Animation/animation.cpp
-    src/Animation/search_reveal.cpp
-    src/Animation/popup_motion.cpp
-    src/Scroll/scrollbar.cpp
-    src/Scroll/scroll_area.cpp
-    src/Style/ui_mode.cpp
-    src/Notifications/toast.cpp
-    src/Fonts/font.cpp
-    src/Layout/layout.cpp
-    src/Layout/flex_grid.cpp
-    src/Layout/layout_tree.cpp
-    src/Window/window.cpp
-    src/Window/workspace.cpp
-    src/Draw/draw.cpp
-    src/Render/renderer.cpp
+    src/Aurelia/context.cpp
+    src/Aurelia/controls.cpp
+    src/Aurelia/controls_ui.cpp
+    src/Aurelia/animation.cpp
+    src/Aurelia/search_reveal.cpp
+    src/Aurelia/popup_motion.cpp
+    src/Aurelia/scrollbar.cpp
+    src/Aurelia/scroll_area.cpp
+    src/Aurelia/Style/ui_mode.cpp
+    src/Aurelia/toast.cpp
+    src/Aurelia/Style/font.cpp
+    src/Aurelia/Layout/layout.cpp
+    src/Aurelia/Layout/flex_grid.cpp
+    src/Aurelia/Layout/layout_tree.cpp
+    src/Aurelia/window.cpp
+    src/Aurelia/workspace.cpp
+    src/Aurelia/Renderer/draw.cpp
+    src/Aurelia/Renderer/ImGui/renderer.cpp
 )
 add_library(Aurelia::Aurelia ALIAS aurelia)
 target_compile_features(aurelia PUBLIC cxx_std_20)
@@ -142,12 +142,12 @@ if(AURELIA_ENABLE_D3D11_EFFECTS)
     if(NOT WIN32)
         message(FATAL_ERROR "D3D11 effects require Windows")
     endif()
-    add_library(aurelia_effects_dx11 STATIC src/Effects/D3D11/effect_backend.cpp)
+    add_library(aurelia_effects_dx11 STATIC src/Aurelia/Renderer/D3D11/effect_backend.cpp)
     add_library(Aurelia::EffectsD3D11 ALIAS aurelia_effects_dx11)
     add_library(aurelia::effects_d3d11 ALIAS aurelia_effects_dx11)
     set_target_properties(aurelia_effects_dx11 PROPERTIES EXPORT_NAME effects_d3d11)
     list(APPEND AURELIA_INSTALL_TARGETS aurelia_effects_dx11)
-    install(FILES src/Effects/D3D11/blur.hlsl DESTINATION "${CMAKE_INSTALL_DATADIR}/aurelia")
+    install(FILES src/Aurelia/Renderer/D3D11/Assets/blur.hlsl DESTINATION "${CMAKE_INSTALL_DATADIR}/aurelia")
     target_compile_features(aurelia_effects_dx11 PUBLIC cxx_std_20)
     aurelia_public_headers(aurelia_effects_dx11)
     target_link_libraries(aurelia_effects_dx11 PUBLIC Aurelia::EffectsPlan PRIVATE d3d11 d3dcompiler)
@@ -177,31 +177,33 @@ endif()
 if(AURELIA_BUILD_TESTS)
     enable_testing()
     # Check demo API usage even without the Win32 backend.
-    add_library(aurelia_demo_ui_compile OBJECT examples/win32_dx11/demo_ui.cpp)
-    target_link_libraries(aurelia_demo_ui_compile PRIVATE Aurelia::Aurelia)
+    if(NOT TARGET aurelia_example)
+        add_library(aurelia_demo_ui_compile OBJECT examples/win32_dx11/demo_ui.cpp)
+        target_link_libraries(aurelia_demo_ui_compile PRIVATE Aurelia::Aurelia)
+    endif()
     add_test(NAME aurelia_structure
         COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/Structure/check_layout.cmake")
     # Pure CPU math QA intentionally does not link ImGui or D3D11.
     add_executable(aurelia_control_math_tests
-        src/Controls/controls.cpp tests/Controls/control_math_tests.cpp)
+        src/Aurelia/controls.cpp tests/Widgets/control_math_tests.cpp)
     target_compile_features(aurelia_control_math_tests PRIVATE cxx_std_20)
     target_include_directories(aurelia_control_math_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME aurelia_control_math_tests COMMAND aurelia_control_math_tests)
 
     add_executable(aurelia_search_reveal_tests
-        tests/Animation/search_reveal_tests.cpp src/Animation/search_reveal.cpp)
+        tests/Animation/search_reveal_tests.cpp src/Aurelia/search_reveal.cpp)
     target_compile_features(aurelia_search_reveal_tests PRIVATE cxx_std_20)
     target_include_directories(aurelia_search_reveal_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME aurelia_search_reveal_tests COMMAND aurelia_search_reveal_tests)
 
     add_executable(aurelia_scrollbar_tests
-        tests/Scroll/scrollbar_tests.cpp src/Scroll/scrollbar.cpp)
+        tests/Window/scrollbar_tests.cpp src/Aurelia/scrollbar.cpp)
     target_compile_features(aurelia_scrollbar_tests PRIVATE cxx_std_20)
     target_include_directories(aurelia_scrollbar_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME aurelia_scrollbar_tests COMMAND aurelia_scrollbar_tests)
 
-    add_executable(aurelia_scrollbar_integration_tests tests/Scroll/scrollbar_integration_tests.cpp)
+    add_executable(aurelia_scrollbar_integration_tests tests/Window/scrollbar_integration_tests.cpp)
     target_link_libraries(aurelia_scrollbar_integration_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_scrollbar_integration_tests COMMAND aurelia_scrollbar_integration_tests)
     set_tests_properties(aurelia_scrollbar_integration_tests PROPERTIES TIMEOUT 20)
@@ -210,7 +212,7 @@ if(AURELIA_BUILD_TESTS)
     target_link_libraries(aurelia_ui_mode_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_ui_mode_tests COMMAND aurelia_ui_mode_tests)
 
-    add_executable(aurelia_controls_tests tests/Controls/controls_tests.cpp)
+    add_executable(aurelia_controls_tests tests/Widgets/controls_tests.cpp)
     target_link_libraries(aurelia_controls_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_controls_tests COMMAND aurelia_controls_tests)
     set_tests_properties(aurelia_controls_tests PROPERTIES TIMEOUT 20)
@@ -232,7 +234,7 @@ if(AURELIA_BUILD_TESTS)
     target_link_libraries(aurelia_window_motion_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_window_motion_tests COMMAND aurelia_window_motion_tests)
 
-    add_executable(aurelia_draw_tests tests/Draw/draw_tests.cpp)
+    add_executable(aurelia_draw_tests tests/Renderer/draw_tests.cpp)
     target_link_libraries(aurelia_draw_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_draw_tests COMMAND aurelia_draw_tests)
 
@@ -246,7 +248,7 @@ if(AURELIA_BUILD_TESTS)
     target_link_libraries(aurelia_small_macro_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_small_macro_tests COMMAND aurelia_small_macro_tests)
 
-    add_executable(aurelia_draw_minmax_macro_tests tests/Draw/draw_minmax_macro_tests.cpp)
+    add_executable(aurelia_draw_minmax_macro_tests tests/Renderer/draw_minmax_macro_tests.cpp)
     target_link_libraries(aurelia_draw_minmax_macro_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_draw_minmax_macro_tests COMMAND aurelia_draw_minmax_macro_tests)
 
@@ -269,7 +271,7 @@ if(AURELIA_BUILD_TESTS)
     target_link_libraries(aurelia_animation_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_animation_tests COMMAND aurelia_animation_tests)
 
-    add_executable(aurelia_toast_tests tests/Notifications/toast_tests.cpp)
+    add_executable(aurelia_toast_tests tests/Widgets/toast_tests.cpp)
     target_link_libraries(aurelia_toast_tests PRIVATE Aurelia::Aurelia)
     add_test(NAME aurelia_toast_tests COMMAND aurelia_toast_tests)
 
@@ -287,25 +289,25 @@ if(AURELIA_BUILD_TESTS)
     add_test(NAME aurelia_layout_tree_tests COMMAND aurelia_layout_tree_tests)
 
     add_executable(aurelia_popup_motion_tests tests/Animation/popup_motion_tests.cpp
-        src/Animation/popup_motion.cpp)
+        src/Aurelia/popup_motion.cpp)
     target_compile_features(aurelia_popup_motion_tests PRIVATE cxx_std_20)
     target_include_directories(aurelia_popup_motion_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME aurelia_popup_motion_tests COMMAND aurelia_popup_motion_tests)
 
-    add_executable(aurelia_composition_plan_tests tests/Effects/composition_plan_tests.cpp)
+    add_executable(aurelia_composition_plan_tests tests/Renderer/composition_plan_tests.cpp)
     target_link_libraries(aurelia_composition_plan_tests PRIVATE Aurelia::EffectsPlan)
     add_test(NAME aurelia_composition_plan_tests COMMAND aurelia_composition_plan_tests)
 
-    add_executable(aurelia_effect_plan_tests tests/Effects/effect_plan_tests.cpp)
+    add_executable(aurelia_effect_plan_tests tests/Renderer/effect_plan_tests.cpp)
     target_link_libraries(aurelia_effect_plan_tests PRIVATE Aurelia::EffectsPlan)
     add_test(NAME aurelia_effect_plan_tests COMMAND aurelia_effect_plan_tests)
 
     if(AURELIA_ENABLE_D3D11_EFFECTS)
-        add_executable(aurelia_shader_compile_tests tests/Effects/shader_compile_tests.cpp)
+        add_executable(aurelia_shader_compile_tests tests/Renderer/shader_compile_tests.cpp)
         # Exercise the EffectsD3D11 -> EffectsPlan link.
         target_link_libraries(aurelia_shader_compile_tests PRIVATE Aurelia::EffectsD3D11)
         add_test(NAME aurelia_shader_compile_tests COMMAND aurelia_shader_compile_tests)
-        add_executable(aurelia_d3d11_state_tests tests/Effects/d3d11_state_tests.cpp)
+        add_executable(aurelia_d3d11_state_tests tests/Renderer/d3d11_state_tests.cpp)
         target_link_libraries(aurelia_d3d11_state_tests PRIVATE aurelia::effects_d3d11 d3d11)
         add_test(NAME aurelia_d3d11_state_tests COMMAND aurelia_d3d11_state_tests)
         set_tests_properties(aurelia_d3d11_state_tests PROPERTIES TIMEOUT 30)
@@ -316,11 +318,11 @@ if(AURELIA_BUILD_TESTS)
     add_test(NAME aurelia_lifecycle_tests COMMAND aurelia_lifecycle_tests)
 
     if(AURELIA_ENABLE_SVG)
-        add_executable(aurelia_svg_tests tests/Svg/svg_tests.cpp)
+        add_executable(aurelia_svg_tests tests/Extensions/svg_tests.cpp)
         target_link_libraries(aurelia_svg_tests PRIVATE aurelia::svg)
         add_test(NAME aurelia_svg_tests COMMAND aurelia_svg_tests)
         if(AURELIA_ENABLE_D3D11_EFFECTS)
-            add_executable(aurelia_svg_dx11_tests tests/Svg/svg_dx11_tests.cpp)
+            add_executable(aurelia_svg_dx11_tests tests/Extensions/svg_dx11_tests.cpp)
             target_include_directories(aurelia_svg_dx11_tests PRIVATE examples/win32_dx11)
             target_link_libraries(aurelia_svg_dx11_tests PRIVATE aurelia::svg d3d11)
             add_test(NAME aurelia_svg_dx11_tests COMMAND aurelia_svg_dx11_tests)
@@ -387,7 +389,7 @@ if(AURELIA_ENABLE_D3D11_EFFECTS AND (AURELIA_BUILD_EXAMPLE OR AURELIA_BUILD_TEST
         set(AURELIA_SHADER_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/blur.hlsl")
     endif()
     file(GENERATE OUTPUT "${AURELIA_SHADER_OUTPUT}"
-        INPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/Effects/D3D11/blur.hlsl")
+        INPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/Aurelia/Renderer/D3D11/Assets/blur.hlsl")
 endif()
 
 
@@ -395,7 +397,7 @@ set(AURELIA_PACKAGE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/Aurelia")
 install(TARGETS ${AURELIA_INSTALL_TARGETS} EXPORT AureliaTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}/$<CONFIG>")
 install(DIRECTORY src/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/aurelia"
-    FILES_MATCHING PATTERN "*.hpp")
+    FILES_MATCHING PATTERN "*.hpp" PATTERN "control_visuals.hpp" EXCLUDE)
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/Aurelia")
 install(EXPORT AureliaTargets NAMESPACE aurelia:: DESTINATION "${AURELIA_PACKAGE_DIR}")
 configure_package_config_file(cmake/AureliaConfig.cmake.in

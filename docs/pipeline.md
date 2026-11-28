@@ -9,7 +9,7 @@
 | Frame | Native backend preparation, ImGui frame, then Aurelia animations, notification aging and item ID reset. Host submits generated draw data | `Core/context.cpp` |
 | Window, panel and scope | Validate native Window ownership, establish the layout and push or pop the relevant style, font, clip or ID | `Core/context.cpp`, `Layout/layout.cpp` |
 | Widget | Resolve options and geometry, validate the ID, submit the native item, capture its input state, animate and invoke the renderer | `Core/context.cpp`, `Controls/controls_ui.cpp` |
-| Paint | Standard painting uses DrawList geometry and text. Standard Button can skip paint when its outline misses the clip. Custom renderers are still invoked as before | `Render/renderer.cpp`, `Draw/draw.hpp` |
+| Paint | Standard painting uses DrawList geometry and text. Standard Button can skip paint when its outline misses the clip. Custom renderers are still invoked as before | `Render/renderer.cpp`, `Aurelia/Renderer/draw.hpp` |
 
 In the external path the host surrounds `ui.frame` with its own ImGui NewFrame, Render and submission. In the managed path `renderFrame` selects the target context, invokes backend preparation, starts ImGui and Aurelia, invokes the UI callback once, closes Aurelia and ImGui, and passes the resulting draw data to the submission hook. It restores the previously selected ImGui context on return and on exceptions. Backend setup, render target selection, state restoration around submission, resize, and Present remain host responsibilities. The DX11 example keeps Blur execution immediately before starting the native UI frame and uses the stock ImGui DX11 backend for submission.
 

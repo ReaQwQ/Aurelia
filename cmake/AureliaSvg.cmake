@@ -82,7 +82,7 @@ function(aurelia_fetch_lunasvg)
 endfunction()
 
 aurelia_fetch_lunasvg()
-add_library(aurelia_svg STATIC src/Svg/svg.cpp)
+add_library(aurelia_svg STATIC src/Aurelia/Extensions/SVG/Core/svg.cpp)
 add_library(aurelia::svg ALIAS aurelia_svg)
 set_target_properties(aurelia_svg PROPERTIES EXPORT_NAME svg)
 target_compile_features(aurelia_svg PUBLIC cxx_std_20)

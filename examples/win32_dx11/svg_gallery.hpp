@@ -1,5 +1,5 @@
 #pragma once
-#include <Svg/svg.hpp>
+#include <Aurelia/Extensions/SVG/Core/svg.hpp>
 #include <array>
 
 class SvgGallery {
