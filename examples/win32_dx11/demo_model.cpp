@@ -2,27 +2,27 @@
 #include <stdexcept>
 namespace {
 constexpr std::array<const char*,5> categories{
-    "Visuals", "Players", "World", "Inventory", "Miscellaneous"
+    "Appearance", "Accounts", "Preview", "Library", "Application"
 };
-constexpr std::array<const char*,7> visuals{
+constexpr std::array<const char*,7> appearance{
     "Appearance","Screen","Colors","Typography","Motion","Interface","Accessibility"
 };
-constexpr std::array<const char*,6> players{
+constexpr std::array<const char*,6> accounts{
     "Profiles","Names","Groups","Badges","Presence","Privacy"
 };
-constexpr std::array<const char*,11> world{
-    "Global","Dust II","Overpass","Mirage","Main Menu","Anubis",
-    "Inferno","Nuke","Train","Ancient","Vertigo"
+constexpr std::array<const char*,11> preview{
+    "General","Soft daylight","Golden hour","Cloudy","Interior","Overcast",
+    "Evening","Warm","Cool","Neutral","High contrast"
 };
-constexpr std::array<const char*,5> inventory{
+constexpr std::array<const char*,5> library{
     "Overview","Collections","Favorites","Tags","Layout"
 };
-constexpr std::array<const char*,6> misc{
+constexpr std::array<const char*,6> application{
     "General","Notifications","Performance","Shortcuts","Updates","About"
 };
-constexpr std::array<const char*,13> worldSettings{
-    "Nightmode","Fullbright","Exposure","Sunlight","Sky","Fog","Bloom",
-    "Vignette","Local Contrast","Color Correction","Depth of Field","Weather","Removals"
+constexpr std::array<const char*,13> previewSettings{
+    "Auto exposure","White balance","Show guides","Show preview","Soft highlights","Ambient light","Bloom",
+    "Vignette","Local contrast","Color correction","Depth of field","Grain","Reduce noise"
 };
 constexpr std::array<const char*,13> generalSettings{
     "Compact layout","Smooth motion","Accent highlights","Soft borders","Dark palette",
@@ -31,11 +31,11 @@ constexpr std::array<const char*,13> generalSettings{
 };
 std::span<const char* const> pagesFor(int category) {
     switch (category) {
-    case 0: return visuals;
-    case 1: return players;
-    case 2: return world;
-    case 3: return inventory;
-    default: return misc;
+    case 0: return appearance;
+    case 1: return accounts;
+    case 2: return preview;
+    case 3: return library;
+    default: return application;
     }
 }
 }
@@ -54,7 +54,7 @@ int DemoModel::pageOf(int index) const {
     return pages_[index];
 }
 std::span<const char* const> DemoModel::settings() const noexcept {
-    return category_ == 2 ? std::span<const char* const>{worldSettings} :
+    return category_ == 2 ? std::span<const char* const>{previewSettings} :
                             std::span<const char* const>{generalSettings};
 }
 bool DemoModel::selectCategory(int index) {

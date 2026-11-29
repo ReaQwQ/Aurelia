@@ -380,6 +380,7 @@ void AureliaContext::shutdown() noexcept {
     frameWidgetIds_.reset();
     lastItem_.reset();
     editing_.selectScratch.clear();
+    std::vector<char>{}.swap(editing_.textScratch);
     editing_.activeSelect = 0;
     editing_.selectFrame = 0;
     scoped_.reset();

@@ -13,7 +13,7 @@ constexpr std::array<const char*,13> galleryPages{
 constexpr std::array<const char*,4> themeNames{"Modern Dark","Modern Light","Minimal","Glass"};
 
 struct GalleryColors {
-    explicit GalleryColors(const Aurelia::Palette& c) {
+    explicit GalleryColors(const Aurelia::Palette& c, float scale, bool studio = false) : studio_(studio) {
         ImGui::PushStyleColor(ImGuiCol_Text,c.text);
         ImGui::PushStyleColor(ImGuiCol_WindowBg,c.panel);
         ImGui::PushStyleColor(ImGuiCol_PopupBg,c.overlay);
@@ -28,9 +28,16 @@ struct GalleryColors {
         ImGui::PushStyleColor(ImGuiCol_TitleBg,c.button);
         ImGui::PushStyleColor(ImGuiCol_TitleBgActive,c.selected);
         ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg,IM_COL32(9,15,28,155));
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding,8.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding,(studio ? 16.0f : 8.0f)*scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,(studio ? 12.0f : 8.0f)*scale);
+        if (studio_) {
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding,20.0f*scale);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{10.0f*scale,5.0f*scale});
+        }
     }
-    ~GalleryColors() { ImGui::PopStyleVar(); ImGui::PopStyleColor(14); }
+    ~GalleryColors() { ImGui::PopStyleVar(studio_ ? 4 : 2); ImGui::PopStyleColor(14); }
+private:
+    bool studio_;
 };
 using namespace Aurelia;
 constexpr std::array<ImU32,4> accentColors{
@@ -43,6 +50,37 @@ constexpr std::array<const char*,4> accentNames{
 constexpr std::array<const char*,5> controlAccentNames{
     "Use theme", "Blue", "Ice", "Violet", "Emerald"
 };
+constexpr std::array<const char*,3> studioSections{"Appearance","Interaction","Display"};
+
+Theme studioTheme() {
+    auto theme = makeTheme(ThemePreset::ModernLight);
+    auto& c = theme.colors;
+    c.background = IM_COL32(244,246,241,255);
+    c.panel = IM_COL32(255,255,252,255);
+    c.overlay = IM_COL32(255,255,252,255);
+    c.text = IM_COL32(27,47,44,255);
+    c.mutedText = IM_COL32(79,101,95,255);
+    c.accent = IM_COL32(31,106,91,255);
+    c.focus = IM_COL32(39,124,107,255);
+    c.border = IM_COL32(164,186,178,255);
+    c.rowLine = IM_COL32(220,231,224,255);
+    c.button = IM_COL32(232,240,234,255);
+    c.buttonHovered = IM_COL32(217,233,224,255);
+    c.buttonHeld = IM_COL32(195,220,207,255);
+    c.selected = IM_COL32(210,232,221,255);
+    c.toggleOff = IM_COL32(108,133,124,255);
+    c.info = c.accent;
+    theme.metrics.paddingY = 14.0f;
+    theme.metrics.itemSpacing = 7.0f;
+    theme.metrics.selectionHeight = 34.0f;
+    theme.typography.body = 15.0f;
+    theme.typography.heading = 20.0f;
+    theme.typography.display = 31.0f;
+    theme.typography.title = 22.0f;
+    theme.typography.label = 14.5f;
+    return theme;
+}
+
 ImU32 controlAccent(int index) {
     return index == 0 ? 0u : accentColors[static_cast<std::size_t>(index-1)];
 }
@@ -56,6 +94,7 @@ bool DemoUI::matches(std::string_view text) const noexcept {
 }
 
 void DemoUI::configureTheme(Aurelia::AureliaContext& ui) {
+    const bool studio = !gallery_ && mode_ == UIMode::Modern;
     const int currentPreset = gallery_ ? themePreset_ : -2-static_cast<int>(mode_);
     const double now = ImGui::GetTime();
     const bool presetChanged = previousPreset_ != currentPreset;
@@ -67,7 +106,7 @@ void DemoUI::configureTheme(Aurelia::AureliaContext& ui) {
 
     const auto& current = ui.theme();
     const bool accentChanged = std::exchange(previousAccent_,accentPreset_) != accentPreset_;
-    const bool edited = accentChanged || ((!gallery_ || accentPreset_ != 0) &&
+    const bool edited = accentChanged || (((!gallery_ && !studio) || accentPreset_ != 0) &&
         current.colors.accent != accentColors[static_cast<std::size_t>(accentPreset_)]) ||
         current.motion.enabled != motionEnabled_ || current.motion.speed != motionSpeed_ ||
         current.scrollbar.thumbWidth != scrollbarThickness_ ||
@@ -77,10 +116,10 @@ void DemoUI::configureTheme(Aurelia::AureliaContext& ui) {
         (!gallery_ && (current.metrics.rounding != rounding_ || current.metrics.paddingX != padding_));
     if (presetChanged || edited || themeFrom_) {
         auto theme=gallery_ ? Aurelia::makeTheme(static_cast<Aurelia::ThemePreset>(themePreset_)) :
-                             Aurelia::makeModeTheme(mode_);
-        if (!gallery_ || accentPreset_ != 0) {
+                             studio ? studioTheme() : Aurelia::makeModeTheme(mode_);
+        if ((!gallery_ && !studio) || accentPreset_ != 0) {
             theme.colors.accent=accentColors[static_cast<std::size_t>(accentPreset_)];
-            theme.colors.accentForeground=IM_COL32(11,17,29,255);
+            theme.colors.accentForeground=studio ? IM_COL32_WHITE : IM_COL32(11,17,29,255);
         }
         if (!gallery_) {
             theme.metrics.rounding=rounding_;
@@ -93,7 +132,11 @@ void DemoUI::configureTheme(Aurelia::AureliaContext& ui) {
         theme.scrollbar.fadeSeconds=scrollbarFade_;
         theme.scrollbar.wheelStep=scrollbarWheelStep_;
         theme.scrollbar.idleOpacity=scrollbarIdleOpacity_;
-        if (!gallery_) theme.scrollbar.thumbColor=IM_COL32(147,174,209,255);
+        if (studio) {
+            theme.scrollbar.thumbColor=IM_COL32(101,141,128,255);
+            theme.scrollbar.trackColor=0;
+        }
+        else if (!gallery_) theme.scrollbar.thumbColor=IM_COL32(147,174,209,255);
         if (themeFrom_) {
             const auto progress = static_cast<float>((now-themeChange_)/0.25);
             theme = Aurelia::transitionTheme(*themeFrom_,theme,progress);
@@ -103,7 +146,8 @@ void DemoUI::configureTheme(Aurelia::AureliaContext& ui) {
     }
     if (ui.scale() != uiScale_) ui.setScale(uiScale_);
     ImGui::GetStyle().FontScaleDpi=uiScale_;
-    textOptions_.maxBytes=static_cast<std::size_t>(maxInputBytes_);
+    // Reducing capacity must keep an existing or restored name editable.
+    textOptions_.maxBytes=(std::max)(static_cast<std::size_t>(maxInputBytes_),presetName_.size());
     sliderOptions_.decimals=sliderDecimals_;
     rangeOptions_.decimals=rangeDecimals_;
     colorOption(textOptions_.appearance,textAccent_);
@@ -122,7 +166,7 @@ void DemoUI::drawToolbar(Aurelia::AureliaContext& ui) {
     const float s=ui.scale();
     const ImVec2 rowStart=ImGui::GetCursorScreenPos();
     // Native ImGui buttons keep keyboard focus and tab-navigation intact.
-    if (ImGui::Button(mode_==Aurelia::UIMode::Modern ? "Mode: Modern" : "Mode: Classic")) {
+    if (ImGui::Button(mode_==Aurelia::UIMode::Modern ? "Classic layout" : "Modern layout")) {
         mode_=mode_==Aurelia::UIMode::Modern ? Aurelia::UIMode::Classic : Aurelia::UIMode::Modern;
     }
     ImGui::SameLine(0,6.0f*s);
@@ -167,7 +211,6 @@ void DemoUI::drawDetails(Aurelia::AureliaContext& ui, bool compact) {
     if (showCustomization_) { drawCustomization(ui); return; }
     const auto pages=model_.pages();
     if (!compact) {
-        ui.text(model_.category()==2 ? "EFFECTS" : "SETTINGS",FontRole::Small);
         ui.text(pages[static_cast<std::size_t>(model_.page())],FontRole::Heading);
         ui.text("INTERACTIVE CONTROLS",FontRole::Small);
     }
@@ -197,7 +240,7 @@ void DemoUI::drawDetails(Aurelia::AureliaContext& ui, bool compact) {
 
 void DemoUI::drawCustomization(Aurelia::AureliaContext& ui) {
     using namespace Aurelia;
-    ui.text("UI SETTINGS  /  LIVE PREVIEW",FontRole::Heading);
+    ui.text("Interface preferences",FontRole::Heading);
     ui.text("GLOBAL THEME",FontRole::Small);
     ui.toggle("Enable motion",motionEnabled_);
     ui.enumSelect("Accent palette",&accentPreset_,accentNames);
@@ -253,10 +296,10 @@ void DemoUI::drawCustomization(Aurelia::AureliaContext& ui) {
     ui.enumSelect("Keybind accent",&keybindAccent_,controlAccentNames);
     ui.slider("Keybind rounding",&keybindRounding_,0.0f,20.0f);
     if (ui.button("Reset UI settings")) {
-        uiScale_=1; rounding_=10; padding_=13; motionEnabled_=true; accentPreset_=0;
+        uiScale_=platformScale_ > 0 ? platformScale_ : 1; rounding_=18; padding_=16; motionEnabled_=true; accentPreset_=0;
         textAccent_=sliderAccent_=rangeAccent_=enumAccent_=keybindAccent_=0;
         sliderDecimals_=2; rangeDecimals_=1; maxInputBytes_=64;
-        textRounding_=sliderRounding_=rangeRounding_=enumRounding_=keybindRounding_=6;
+        textRounding_=sliderRounding_=rangeRounding_=enumRounding_=keybindRounding_=12;
         textOptions_=TextInputOptions{.maxBytes=64,.labelRatio=0.42f};
         sliderOptions_={}; rangeOptions_={};
         enumOptions_=EnumSelectOptions{.labelRatio=0.42f};
@@ -268,80 +311,130 @@ void DemoUI::drawCustomization(Aurelia::AureliaContext& ui) {
 }
 
 void DemoUI::drawModern(Aurelia::AureliaContext& ui) {
-    using namespace Aurelia;
-    const float gap=10.0f*ui.scale();
-    const float available=ImGui::GetContentRegionAvail().x;
-    if (available < 600*ui.scale()) {
-        const float width = (available-gap)*.5f;
-        ImGui::SetNextItemWidth(width);
-        const int category = model_.category();
-        if (ImGui::BeginCombo("##category",model_.categories()[category])) {
-            for (int i=0; i<DemoModel::categoryCount; ++i)
-                if (ImGui::Selectable(model_.categories()[i],i == category)) model_.selectCategory(i);
-            ImGui::EndCombo();
+    const float scale = ui.scale();
+    const float gap = 14.0f*scale;
+    const bool compact = ImGui::GetContentRegionAvail().x < 650.0f*scale;
+    if (ImGui::Button("Components")) gallery_ = true;
+    ImGui::SameLine();
+    if (ImGui::Button(searchOpen_ ? "Close search" : "Search")) {
+        searchOpen_ = !searchOpen_;
+        focusSearch_ = searchOpen_;
+        if (!searchOpen_) searchText_.fill(0);
+    }
+    if (searchOpen_) {
+        ImGui::SetNextItemWidth(-1);
+        if (std::exchange(focusSearch_,false)) ImGui::SetKeyboardFocusHere();
+        ImGui::InputTextWithHint("##studio-search","Filter this section",searchText_.data(),searchText_.size());
+    }
+    const auto nav = [&](bool horizontal) {
+        const auto& style = ImGui::GetStyle();
+        const float width = ImGui::GetContentRegionAvail().x;
+        float used = 0;
+        for (int i=0; i<static_cast<int>(studioSections.size()); ++i) {
+            const float item = ImGui::CalcTextSize(studioSections[i]).x+2*style.FramePadding.x;
+            if (horizontal && used > 0 && used+style.ItemSpacing.x+item <= width) {
+                ImGui::SameLine();
+                used += style.ItemSpacing.x+item;
+            } else {
+                used = item;
+            }
+            const bool active = studioSection_ == i;
+            ImGui::PushStyleColor(ImGuiCol_Button,active ? ui.theme().colors.selected : ui.theme().colors.panel);
+            if (ImGui::Button(studioSections[i],{horizontal ? 0.0f : -1.0f,30.0f*scale}))
+                studioSection_ = i;
+            ImGui::PopStyleColor();
+        }
+    };
+    if (compact) {
+        nav(true);
+    } else {
+        if (auto sidebar = ui.scrollArea("Studio navigation",
+                {.size={172,0},.smooth=smoothScroll_,.padding=ImVec2{13,14}}); sidebar) {
+            ui.text("Preferences",FontRole::Title);
+            ui.textWrapped("Make Studio feel right for you.");
+            ImGui::Spacing();
+            nav(false);
         }
         ImGui::SameLine(0,gap);
-        ImGui::SetNextItemWidth(width);
-        const auto pages = model_.pages();
-        const int page = model_.page();
-        if (ImGui::BeginCombo("##page",pages[page])) {
-            for (int i=0; i<static_cast<int>(pages.size()); ++i)
-                if (ImGui::Selectable(pages[i],i == page)) model_.selectPage(i);
-            ImGui::EndCombo();
-        }
-        if (auto detail = ui.scrollArea("Compact details",
-                {.smooth=smoothScroll_,.scrollbar=ScrollbarVisibility::Always}); detail) {
+    }
+    ImGui::PushID(studioSection_);
+    {
+        if (auto detail = ui.scrollArea("Studio preferences",
+                {.smooth=smoothScroll_,.scrollbarWidth=7.0f,.padding=ImVec2{16,12}}); detail) {
             const auto area = ui.layoutArea();
             pageCenter_ = {(area.min.x+area.max.x)*.5f,(area.min.y+area.max.y)*.5f};
-            drawDetails(ui,true);
+            ui.text(studioSections[studioSection_],compact ? FontRole::Title : FontRole::Display);
+            if (!compact) {
+                constexpr std::array descriptions{
+                    "Adjust the live preview and save a reusable look.",
+                    "Choose how Studio responds to your input.",
+                    "Tune the preview and presentation settings.",
+                };
+                ui.textWrapped(descriptions[studioSection_]);
+                ImGui::Spacing();
+            }
+            switch (studioSection_) {
+            case 0: {
+                const auto preview = [&] {
+                    if (searchOpen_) return;
+                    ui.spacer(compact ? 54.0f : 113.0f);
+                    const Rect card{ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};
+                    const float exposure = .45f + brightness_*.55f;
+                    const ImVec4 color{previewColor_.x*exposure,previewColor_.y*exposure,previewColor_.z*exposure,1};
+                    const auto surface = ImGui::ColorConvertFloat4ToU32(color);
+                    const bool light = color.x*.2126f+color.y*.7152f+color.z*.0722f > .54f;
+                    auto draw = ui.draw();
+                    draw.filledRect(card,surface,16.0f*scale);
+                    draw.text({card.min.x+16*scale,card.min.y+16*scale},
+                              "Live preview",light ? IM_COL32(20,33,30,255) : IM_COL32_WHITE);
+                };
+                if (!compact) preview();
+                if (matches("Exposure")) {
+                    if (captureControls_ == 6) {
+                        auto row = ui.layoutArea();
+                        row.max.y = row.min.y+ui.theme().metrics.sliderHeight*scale;
+                        exposureTrack_ = Aurelia::detail::sliderTrack(row,scale);
+                    }
+                    ui.slider("Exposure",&brightness_,0.0f,1.0f,sliderOptions_);
+                }
+                if (matches("Preview color")) ui.colorPicker("Preview color",previewColor_);
+                if (matches("Preset name")) ui.textInput("Preset name",&presetName_,textOptions_);
+                if (matches("Save preset") && ui.button("Save preset",{.style=ButtonStyle::Primary})) {
+                    savedPreset_ = StudioPreset{presetName_,previewColor_,brightness_};
+                    ui.notify("Preset saved for this session",2.0f);
+                }
+                if (savedPreset_ && matches("Restore saved preset") && ui.button("Restore saved preset")) {
+                    presetName_ = savedPreset_->name;
+                    previewColor_ = savedPreset_->color;
+                    brightness_ = savedPreset_->exposure;
+                }
+                if (compact) preview();
+                break;
+            }
+            case 1:
+                if (matches("Interface motion")) ui.toggle("Interface motion",motionEnabled_);
+                if (matches("Smooth scrolling")) ui.toggle("Smooth scrolling",smoothScroll_);
+                if (matches("Preview shortcut")) ui.keybind("Preview shortcut",&shortcut_,keybindOptions_);
+                if (matches("Advanced preferences") && ui.button(showCustomization_ ? "Hide advanced preferences" : "Advanced preferences"))
+                    showCustomization_ = !showCustomization_;
+                if (showCustomization_) drawCustomization(ui);
+                if (ui.button("Open classic layout")) mode_ = UIMode::Classic;
+                break;
+            case 2:
+                if (matches("Preview range")) ui.rangeSlider("Preview range",&depthNear_,&depthFar_,0.0f,100.0f,rangeOptions_);
+                if (matches("Preview quality")) ui.enumSelect("Preview quality",&quality_,
+                    std::array<const char*,4>{"Draft","Balanced","High","Full"},enumOptions_);
+                if (matches("Vertical sync")) ui.toggle("Vertical sync",vsync_);
+                break;
+            }
         }
-        return;
     }
-    const float sidebarBasis=(std::min)(182.0f*ui.scale(),(std::max)(112.0f*ui.scale(),available*0.19f));
-    const float listBasis=(std::min)(260.0f*ui.scale(),(std::max)(125.0f*ui.scale(),available*0.255f));
-    // Preserve panel minimum widths when the preview is narrow.
-    const std::array<Layout::FlexItem,3> columns{{
-        {sidebarBasis,0,1,112.0f*ui.scale()},
-        {listBasis,0,1,125.0f*ui.scale()},
-        {(std::max)(80.0f,available-sidebarBasis-listBasis-2*gap),1,1,80.0f}
-    }};
-    const auto tracks=Layout::flex({{0,0},{(std::max)(0.0f,available),1.0f}}, columns,
-                                  {Layout::Axis::Row,gap});
-    const float sidebarWidth=tracks[0].width();
-    const float listWidth=tracks[1].width();
-    const float rightWidth=tracks[2].width();
-    if (ui.beginPanel("sidebar",{sidebarWidth,0},scrollbarOptions())) {
-        ui.text("AURELIA",FontRole::Heading);
-        ui.text("Modern / three columns",FontRole::Small);
-        ui.text("NAVIGATION",FontRole::Small);
-        const int selected=model_.category(); int pending=selected;
-        for (int i=0;i<DemoModel::categoryCount;++i) {
-            const auto label=model_.categories()[static_cast<std::size_t>(i)];
-            bool found=matches(label);
-            for (auto page:model_.pagesForCategory(i)) found=found||matches(page);
-            if (found && ui.selectionRow(label,selected==i)) pending=i;
-        }
-        model_.selectCategory(pending);
-        ui.text("Workbench",FontRole::Small);
-    }
-    ui.endPanel(); ImGui::SameLine(0,gap);
-    if (ui.beginPanel("selection",{listWidth,0},scrollbarOptions())) {
-        ui.text(model_.category()==2?"MAP SELECTION":"PAGES",FontRole::Small);
-        const auto pages=model_.pages();
-        const int selected=model_.page(); int pending=selected;
-        for (int i=0;i<static_cast<int>(pages.size());++i)
-            if (matches(pages[static_cast<std::size_t>(i)]) &&
-                ui.selectionRow(pages[static_cast<std::size_t>(i)],selected==i)) pending=i;
-        model_.selectPage(pending);
-    }
-    ui.endPanel(); ImGui::SameLine(0,gap);
-    if (ui.beginPanel("details",{rightWidth,0},scrollbarOptions())) drawDetails(ui);
-    ui.endPanel();
+    ImGui::PopID();
 }
 
 void DemoUI::drawClassic(Aurelia::AureliaContext& ui) {
     using namespace Aurelia;
-    ImGui::TextUnformatted("CLASSIC  /  CATEGORY WINDOWS");
+    ImGui::TextUnformatted("Preferences by category");
     const float available=ImGui::GetContentRegionAvail().x;
     const float gap=5.0f*ui.scale();
     const float cardHeight=184.0f*ui.scale();
@@ -392,7 +485,7 @@ void DemoUI::drawGallery(Aurelia::AureliaContext& ui) {
     const float scale = ui.scale();
     const float width = ImGui::GetContentRegionAvail().x;
     const bool sidebar = width >= 560*scale;
-    if (ImGui::Button("Open workbench")) gallery_ = false;
+    if (ImGui::Button("Open Studio")) gallery_ = false;
     ImGui::SameLine();
     if (ImGui::Button(themePreset_ == 1 ? "Dark theme" : "Light theme"))
         themePreset_ = themePreset_ == 1 ? 0 : 1;
@@ -437,6 +530,12 @@ void DemoUI::drawGalleryPage(Aurelia::AureliaContext& ui) {
         ui.text("}",FontRole::Mono);
         break;
     case 1: {
+        if (captureControls_ == 5) {
+            ui.colorPicker("Color picker",previewColor_);
+            const auto min=ImGui::GetItemRectMin(), max=ImGui::GetItemRectMax();
+            controlCenter_={(min.x+max.x)*0.5f,(min.y+max.y)*0.5f};
+            break;
+        }
         if (captureControls_) {
             const auto target = [&](int control) {
                 if (focusAction_ && captureControls_ == control) {
@@ -482,7 +581,6 @@ void DemoUI::drawGalleryPage(Aurelia::AureliaContext& ui) {
         }
         if (ui.button("Open confirmation") || captureOverlay_ == 2)
             ImGui::OpenPopup("Confirm changes");
-        ui.colorPicker("Color picker",previewColor_);
         ui.colorPicker("Color picker",previewColor_);
         const bool popupRequested = ui.button("Open popup") || captureOverlay_ == 1;
         if (popupRequested) ImGui::OpenPopup("Available actions");
@@ -836,7 +934,7 @@ void DemoUI::drawWorkspace(Aurelia::AureliaContext& ui) {
     const float width = work.x/ui.scale(), height = work.y/ui.scale();
     const bool mainViewportOnly = !ui.workspaceFeatures().multiViewport;
     if (width < 10 || height < 74) return;
-    GalleryColors colors(ui.theme().colors);
+    GalleryColors colors(ui.theme().colors,ui.scale());
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->WorkPos);
     ui.appWindow("Workspace controls",{.id="demo-workspace-controls",
         .fixedSize=ImVec2{width,56},.movable=false,.dockable=false,.collapsible=false,
@@ -939,18 +1037,24 @@ void DemoUI::draw(Aurelia::AureliaContext& ui, ImTextureID blurredBackdrop) {
     }
     const ImVec2 screen=ImGui::GetIO().DisplaySize;
     const Rect viewport{{0,0},screen};
-    const float width=(std::min)(1150.0f,screen.x*(gallery_ ? 0.94f : 0.84f));
-    const float height=(std::min)(710.0f,screen.y*(gallery_ ? 0.92f : 0.85f));
+    const bool studio = !gallery_ && mode_ == UIMode::Modern;
+    const float width=(std::min)(studio ? 1040.0f : 1150.0f,screen.x*(studio ? 0.92f : gallery_ ? 0.94f : 0.84f));
+    const float height=(std::min)(studio ? 690.0f : 710.0f,screen.y*(studio ? 0.93f : gallery_ ? 0.92f : 0.85f));
     const ImVec2 origin{(screen.x-width)*0.5f,(screen.y-height)*0.5f};
     WindowOptions options{};
     options.bounds={origin,{origin.x+width,origin.y+height}};
     options.draggable=true;
     options.resizable=true;
-    options.minimumSize={(std::min)(520.0f,width)/ui.scale(),(std::min)(430.0f,height)/ui.scale()};
+    const auto fitMinimum = [scale=ui.scale()](float desired, float available) {
+        const float logical = (std::min)(desired,available)/scale;
+        return logical*scale > available ? std::nextafter(logical,0.0f) : logical;
+    };
+    options.minimumSize={fitMinimum(520.0f,options.bounds.width()),
+                         fitMinimum(430.0f,options.bounds.height())};
     options.open=&shellOpen_;
-    options.dragHandleHeight=38.0f;
+    options.dragHandleHeight=studio ? 34.0f : 38.0f;
     options.appearance.showDragGrip=showDragGrip_;
-    options.title=gallery_ ? "Aurelia" : mode_==UIMode::Modern ? "AURELIA / MODERN" : "AURELIA / CLASSIC";
+    options.title=gallery_ ? "Aurelia" : studio ? "Aurelia Studio" : "Aurelia Classic";
     options.appearance.backdropTexture=blurredBackdrop;
     options.appearance.textureViewport=viewport;
     options.appearance.tint=mode_==UIMode::Modern ? IM_COL32(17,22,36,183) : IM_COL32(16,23,30,215);
@@ -959,7 +1063,11 @@ void DemoUI::draw(Aurelia::AureliaContext& ui, ImTextureID blurredBackdrop) {
         options.appearance.tint = blurredBackdrop ? ((bg & ~IM_COL32_A_MASK) | (218u<<IM_COL32_A_SHIFT)) : bg;
         options.appearance.border = ui.theme().colors.border;
     }
-    options.appearance.rounding=mode_==UIMode::Modern ? 15.0f : 7.0f;
+    if (studio) {
+        options.appearance.tint = ui.theme().colors.background;
+        options.appearance.border = ui.theme().colors.border;
+    }
+    options.appearance.rounding=(studio ? 26.0f : gallery_ ? 16.0f : 12.0f)*ui.scale();
     options.flags|=ImGuiWindowFlags_NoBringToFrontOnFocus;
     // Child panels handle the wheel themselves when smooth mode is enabled.
     // Prevent Dear ImGui forwarding their wheel to the parent Window as well.
@@ -973,15 +1081,15 @@ void DemoUI::draw(Aurelia::AureliaContext& ui, ImTextureID blurredBackdrop) {
         ui.drawNotifications(viewport); return;
     }
     {
-        GalleryColors colors(ui.theme().colors);
+        GalleryColors colors(ui.theme().colors,ui.scale(),studio);
         if (auto shell=ui.window("##AureliaShell",options); shell) {
             if (gallery_) drawGallery(ui);
+            else if (studio) drawModern(ui);
             else {
                 if (ImGui::Button("Component gallery")) gallery_ = true;
                 ImGui::SameLine();
                 drawToolbar(ui);
-                if (mode_==UIMode::Modern) drawModern(ui);
-                else drawClassic(ui);
+                drawClassic(ui);
             }
         }
     }

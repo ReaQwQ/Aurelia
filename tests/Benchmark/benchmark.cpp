@@ -101,6 +101,46 @@ void setIO() {
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
 }
 
+void benchmarkRenderHotPath() {
+    using namespace Aurelia;
+    Context ui;
+    ui.initialize();
+    ImGui::SetCurrentContext(ui.imguiContext());
+    setIO();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {900,6400};
+    const WindowOptions options{.bounds={{20,20},{880,6300}},.draggable=false};
+    std::array<std::string,128> labels;
+    std::array<std::string,128> values;
+    for (std::size_t i=0; i<labels.size(); ++i) {
+        labels[i] = "Property " + std::to_string(i);
+        values[i] = "Example text";
+    }
+    for (const int capacity : {0,128,4096}) {
+        int vertices = 0, indices = 0, commands = 0;
+        const char* name = capacity == 0 ? "render_buttons_128" :
+                           capacity == 128 ? "render_text_fields_128x128" : "render_text_fields_128x4096";
+        const auto draw = [&](Context& frame) {
+            frame.window("Render hot path",options,[&] {
+                frame.panel("Property sheet",[&] {
+                    for (std::size_t i=0; i<labels.size(); ++i) {
+                        if (capacity == 0) frame.button(labels[i].c_str());
+                        else frame.textInput(labels[i].c_str(),&values[i],
+                            {.maxBytes=static_cast<std::size_t>(capacity)});
+                    }
+                });
+            });
+        };
+        measure(name,1500,[&](int) { ui.renderFrame([] {},draw,[](ImDrawData&) {}); });
+        ui.renderFrame([] {},draw,[&](const ImDrawData& data) {
+            vertices = data.TotalVtxCount;
+            indices = data.TotalIdxCount;
+            for (const auto* list : data.CmdLists) commands += list->CmdBuffer.Size;
+        });
+        std::fprintf(stderr,"%s: commands=%d vertices=%d indices=%d\n",name,commands,vertices,indices);
+    }
+}
+
 void benchmarkProductivity(bool inspector) {
     using namespace Aurelia;
     Context ui;
@@ -202,6 +242,36 @@ void benchmarkWorkspace() {
 volatile float result;
 
 #ifdef AURELIA_BENCH_SVG
+void benchmarkSvgClip() {
+    using namespace Aurelia;
+    Context ui;
+    ui.initialize();
+    ImGui::SetCurrentContext(ui.imguiContext());
+    setIO();
+    auto& cache = ui.svg();
+    cache.setTextureBackend({nullptr, [](void*,SvgBitmap) noexcept { return ImTextureID(1); },
+                             [](void*,ImTextureID) noexcept {}});
+    auto icon = cache.load(R"(<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#25aa7f"/></svg>)");
+    constexpr int count = 512;
+    for (bool clipped : {false,true}) {
+        const float y = clipped ? 1500.0f : 30.0f;
+        const char* name = clipped ? "svg_clipped_512" : "svg_visible_512";
+        measure(name,1500,[&](int) {
+            ui.renderFrame([] {},[&](Context& frame) {
+                auto layer = frame.foreground();
+                for (int i=0; i<count; ++i) {
+                    const float x = 20.0f+(i%53)*16;
+                    layer.svg(icon,{{x,y},{x+24,y+24}});
+                }
+            },[&](const ImDrawData& data) {
+                if (data.TotalVtxCount != (clipped ? 0 : count*4))
+                    throw std::runtime_error("Unexpected clipped SVG geometry");
+            });
+            cache.finishFrame();
+        });
+    }
+}
+
 void benchmarkSvg([[maybe_unused]] bool warp) {
     using namespace Aurelia;
     struct Upload {
@@ -679,6 +749,11 @@ int main(int argc, char** argv) {
     std::fputs("allocation_counters=disabled\n",stderr);
 #endif
     std::puts("scenario,mean_us,median_us,p95_us,p99_us,allocations,bytes,samples,batch,warmup,stddev_us,timed_seconds,p90_us,min_us,max_us");
+    if (argc == 2 && std::string_view(argv[1]) == "--render-hot-path") {
+        ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
+        benchmarkRenderHotPath();
+        return 0;
+    }
     if (argc == 2 && (std::string_view(argv[1]) == "--virtual" || std::string_view(argv[1]) == "--inspector")) {
         ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
         benchmarkProductivity(std::string_view(argv[1]) == "--inspector");
@@ -691,6 +766,11 @@ int main(int argc, char** argv) {
         return 0;
     }
 #ifdef AURELIA_BENCH_SVG
+    if (argc == 2 && std::string_view(argv[1]) == "--svg-clip") {
+        ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
+        benchmarkSvgClip();
+        return 0;
+    }
     if (argc == 2 && (std::string_view(argv[1]) == "--svg" || std::string_view(argv[1]) == "--svg-warp")) {
         ImGui::SetAllocatorFunctions(imguiAlloc,imguiFree);
         benchmarkSvg(std::string_view(argv[1]) == "--svg-warp");

@@ -50,14 +50,14 @@ FetchContent and CPM use the same target and options. To use the published relea
 include(FetchContent)
 FetchContent_Declare(Aurelia
     GIT_REPOSITORY https://github.com/ReaQwQ/Aurelia.git
-    GIT_TAG v0.3.0)
+    GIT_TAG v0.4.0)
 FetchContent_MakeAvailable(Aurelia)
 target_link_libraries(my_app PRIVATE aurelia::aurelia)
 ```
 
 ```cmake
 include(cmake/CPM.cmake)
-CPMAddPackage(NAME Aurelia VERSION 0.3.0 GITHUB_REPOSITORY ReaQwQ/Aurelia GIT_TAG v0.3.0)
+CPMAddPackage(NAME Aurelia VERSION 0.4.0 GITHUB_REPOSITORY ReaQwQ/Aurelia GIT_TAG v0.4.0)
 target_link_libraries(my_app PRIVATE aurelia::aurelia)
 ```
 
@@ -80,7 +80,7 @@ cmake --install build/package --config Release --prefix build/stage
 Point `CMAKE_PREFIX_PATH` at the install prefix and link:
 
 ```cmake
-find_package(Aurelia 0.3 CONFIG REQUIRED)
+find_package(Aurelia 0.4 CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE aurelia::aurelia)
 ```
 
@@ -135,7 +135,7 @@ See the [UI guide](guide.md) and [frame pipeline](pipeline.md) for more examples
 
 ## Shader assets and timing
 
-An installed Windows package with D3D11 exports `Aurelia_D3D11_SHADER` from `find_package(Aurelia CONFIG)`. Copy this file next to the executable when using the default shader lookup. For a source dependency, the shader is at `src/Aurelia/Renderer/D3D11/Assets/blur.hlsl`. The installed path is `aurelia/blur.hlsl` under the configured data directory.
+An installed Windows package with D3D11 exports `Aurelia_D3D11_SHADER`. Use `find_package(Aurelia 0.4 CONFIG REQUIRED COMPONENTS effects_d3d11)` when that backend is required. Copy this file next to the executable when using the default shader lookup. For a source dependency, the shader is at `src/Aurelia/Renderer/D3D11/Assets/blur.hlsl`. The installed path is `aurelia/blur.hlsl` under the configured data directory.
 
 The demonstration prefers FLIP_DISCARD and a frame-latency limit of one when supported. Use `--legacy-swap-chain` to compare bitblt, `--no-frame-wait` to disable waitable pacing, and `--vsync-off` to request sync interval zero. Tearing is requested only when supported. Secondary viewport swap chains remain with the pinned Dear ImGui DX11 backend.
 

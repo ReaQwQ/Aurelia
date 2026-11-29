@@ -26,6 +26,8 @@ public:
     [[nodiscard]] ImVec2 controlCenter() const noexcept { return controlCenter_; }
     [[nodiscard]] bool blurEnabled() const noexcept { return blurEnabled_; }
     [[nodiscard]] bool vsyncEnabled() const noexcept { return vsync_; }
+    [[nodiscard]] float previewExposure() const noexcept { return brightness_; }
+    [[nodiscard]] Aurelia::Rect exposureTrack() const noexcept { return exposureTrack_; }
 private:
     void configureTheme(Aurelia::AureliaContext& ui);
     void drawGallery(Aurelia::AureliaContext& ui);
@@ -44,6 +46,7 @@ private:
 
     DemoModel model_{};
     bool gallery_ = true, blurEnabled_ = true;
+    int studioSection_ = 0;
     int page_ = 0, themePreset_ = 0, captureOverlay_ = 0;
     int captureControls_ = 0;
     bool checkbox_ = true, galleryToggle_ = false, expanded_ = false;
@@ -65,9 +68,12 @@ private:
     bool focusSearch_ = false;
     float searchProgress_ = 0.0f;
     std::array<char,128> searchText_{};
-    std::string presetName_ = "Default";
-    ImVec4 previewColor_{0.21f,0.55f,0.91f,0.65f};
+    struct StudioPreset { std::string name; ImVec4 color; float exposure; };
+    std::optional<StudioPreset> savedPreset_;
+    std::string presetName_ = "Soft daylight";
+    ImVec4 previewColor_{0.28f,0.52f,0.44f,1.0f};
     float brightness_ = 0.65f;
+    Aurelia::Rect exposureTrack_{};
     float depthNear_ = 15.0f;
     float depthFar_ = 75.0f;
     int quality_ = 1;
@@ -88,15 +94,15 @@ private:
     int inbox_ = 0;
 
     float uiScale_ = 1.0f, platformScale_ = 0.0f;
-    float rounding_ = 10.0f;
-    float padding_ = 13.0f;
+    float rounding_ = 18.0f;
+    float padding_ = 16.0f;
     bool motionEnabled_ = true;
     int accentPreset_ = 0;
     int textAccent_ = 0, sliderAccent_ = 0, rangeAccent_ = 0;
     int enumAccent_ = 0, keybindAccent_ = 0;
     int sliderDecimals_ = 2, rangeDecimals_ = 1;
-    float textRounding_=6.0f, sliderRounding_=6.0f, rangeRounding_=6.0f;
-    float enumRounding_=6.0f, keybindRounding_=6.0f;
+    float textRounding_=12.0f, sliderRounding_=12.0f, rangeRounding_=12.0f;
+    float enumRounding_=12.0f, keybindRounding_=12.0f;
     float maxInputBytes_ = 64.0f;
     bool customScrollbar_ = true;
     bool smoothScroll_ = true;

@@ -50,7 +50,7 @@ jobs:
         run: |
           cmake --install build/qa/${{ matrix.config }} --config ${{ matrix.config }} --prefix "$PWD/build/stage"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake -S tests/Embedding -B build/integration/installed -DAURELIA_CONSUMER_MODE=package "-DCMAKE_PREFIX_PATH=$PWD/build/stage" -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          cmake -S tests/Embedding -B build/integration/installed -DAURELIA_CONSUMER_MODE=package "-DCMAKE_PREFIX_PATH=$PWD/build/stage" "-DAURELIA_REQUIRE_D3D11=${{ runner.os == 'Windows' }}" -DCMAKE_BUILD_TYPE=${{ matrix.config }}
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build/integration/installed --config ${{ matrix.config }} --parallel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

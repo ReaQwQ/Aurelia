@@ -121,8 +121,15 @@ Response AureliaContext::textInput(const char* label, std::string* value, TextIn
     const float ratio=options.labelRatio<0?theme_.metrics.controlLabelRatio:options.labelRatio;
     const Rect field=inputField(bounds,ratio,scale_);
     auto painter=paintContext();
-    std::vector<char> buffer(options.maxBytes+1,'\0');
-    std::memcpy(buffer.data(),value->data(),value->size());
+    const auto capacity = options.maxBytes+1;
+    std::array<char,257> local;
+    auto* buffer = local.data();
+    if (capacity > local.size()) {
+        // ImGui owns the active edit state. Only this call uses the transfer buffer.
+        if (editing_.textScratch.size() < capacity) editing_.textScratch.resize(capacity);
+        buffer = editing_.textScratch.data();
+    }
+    std::memcpy(buffer,value->c_str(),value->size()+1);
     ImGui::PushID(this); ImGui::PushID(label);
     ImGui::SetCursorScreenPos(field.min);
     ImGui::SetNextItemWidth((std::max)(1.0f,field.width()));
@@ -130,16 +137,16 @@ Response AureliaContext::textInput(const char* label, std::string* value, TextIn
     if (options.disabled) ImGui::BeginDisabled();
     const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape);
-    const bool changed=ImGui::InputText("##value",buffer.data(),buffer.size());
+    const bool changed=ImGui::InputText("##value",buffer,capacity);
     auto response = snapshot(id,bounds);
     const bool active=response.active, hovered=response.hovered;
-    response.changed = changed && !options.disabled && *value != buffer.data();
+    response.changed = changed && !options.disabled && *value != buffer;
     response.committed = !options.disabled && !escape &&
         (ImGui::IsItemDeactivatedAfterEdit() || (enter && active && response.changed)) &&
-        inputDiffersFromOriginal(buffer.data());
+        inputDiffersFromOriginal(buffer);
     if (options.disabled) ImGui::EndDisabled();
     popFieldStyle(); ImGui::PopID(); ImGui::PopID();
-    if (response.changed) value->assign(buffer.data());
+    if (response.changed) value->assign(buffer);
     paint(renderers_.controlLabel,painter,{bounds,visibleLabel(label),options.disabled,ratio,options.appearance});
     const float target=!options.disabled && (active||hovered)?1.0f:0.0f;
     const float progress=(options.motionSeconds>0 && theme_.motion.enabled)?
@@ -148,7 +155,7 @@ Response AureliaContext::textInput(const char* label, std::string* value, TextIn
     if (progress>0.001f)
         painter.Draw<Shape::Rect | ShapeModifier::Round>(field,
             Stroke{1.2f*scale_,choose(options.appearance.accent,theme_.colors.accent),progress},
-            Rounded{(options.appearance.rounding<0?6.0f:options.appearance.rounding)*scale_});
+            Rounded{detail::controlRounding(theme_,options.appearance)*scale_});
     if (inspector_) inspectItem(label,bounds,response);
     return response;
 }
@@ -711,7 +718,7 @@ Response AureliaContext::colorPicker(const char* label, ImVec4& rgba, ColorPicke
         const Rect preview = layout_.allocate(24*scale_);
         ImGui::SetCursorScreenPos(preview.min);
         ImGui::Dummy(preview.size());
-        detail::colorSwatch(list,preview,rgba,theme_,scale_);
+        detail::colorSwatch(list,preview,rgba,scale_,detail::controlRounding(theme_,options.appearance)*scale_);
     },{370,440},options.motionSeconds);
     auto painter = paintContext();
     paint(renderers_.colorPicker,painter,ColorPickerPaintData{bounds,field,visibleLabel(label),rgba,input.interaction(),

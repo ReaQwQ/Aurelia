@@ -18,12 +18,12 @@ bool DemoBackdrop::resize(ID3D11Device* device, Aurelia::Renderer::Extent size,
         for (std::uint32_t x = 0; x < size.width; ++x) {
             const float fx = float(x) / float(size.width);
             const float fy = float(y) / float(size.height);
-            const float soft = 0.5f + 0.5f * std::sin(fx * 19.0f + fy * 8.0f);
-            const bool tile = ((x / 54u + y / 54u) % 2u) == 0;
-            const float halo = std::exp(-((fx-.71f)*(fx-.71f) + (fy-.36f)*(fy-.36f))*17.0f);
-            const std::uint32_t r = static_cast<std::uint32_t>(12.0f+29.0f*soft+45.0f*halo+(tile?12:0));
-            const std::uint32_t g = static_cast<std::uint32_t>(22.0f+28.0f*fy+78.0f*halo+(tile?12:0));
-            const std::uint32_t b = static_cast<std::uint32_t>(44.0f+48.0f*fx+104.0f*halo+(tile?16:0));
+            const float mint = std::exp(-((fx-.18f)*(fx-.18f)+(fy-.18f)*(fy-.18f))*4.8f);
+            const float sand = std::exp(-((fx-.78f)*(fx-.78f)+(fy-.83f)*(fy-.83f))*6.5f);
+            const float dusk = std::exp(-((fx-.91f)*(fx-.91f)+(fy-.12f)*(fy-.12f))*8.0f);
+            const auto r = static_cast<std::uint32_t>(187.0f-37.0f*mint+50.0f*sand-25.0f*dusk);
+            const auto g = static_cast<std::uint32_t>(199.0f+7.0f*mint+15.0f*sand-17.0f*dusk);
+            const auto b = static_cast<std::uint32_t>(191.0f-6.0f*mint-31.0f*sand+25.0f*dusk);
             pixels[size_t(y)*size.width+x] = r | (g<<8) | (b<<16) | 0xff000000u;
         }
     }

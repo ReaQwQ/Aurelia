@@ -4,6 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 static_assert(std::is_same_v<aurelia::layout::VirtualRows,Aurelia::Layout::VirtualRows>);
 static_assert(std::is_same_v<Aurelia::Extensions::SVG::SvgHandle,Aurelia::SvgHandle>);
@@ -42,6 +43,23 @@ int main() {
     try { history.undo(); assert(false); } catch (const std::runtime_error&) {}
     assert(history.canUndo() && !history.canRedo());
     history.clear();
+    history.record([&] { value=1; },[&] { value=2; });
+    auto movedHistory = std::move(history);
+    assert(!history.canUndo() && !history.canRedo());
+    assert(movedHistory.undo() && value == 1);
+    history = std::move(movedHistory);
+    assert(!movedHistory.redo() && history.redo() && value == 2);
+    history.clear();
+
+    bool assignmentRejected = false;
+    history.record([&] {
+        try { history = Utils::EditHistory{}; }
+        catch (const std::logic_error&) { assignmentRejected = true; }
+        auto snapshot = history;
+        snapshot.clear();
+        assert(!snapshot.canUndo());
+    }, []{});
+    assert(history.undo() && assignmentRejected && history.canRedo());
 
     Extensions::Markdown::Document document;
     document.setSource("# Heading\n\nA [reference](notes).\n\n- item\n\n~~~cpp\nint v;\n~~~\n");
@@ -106,6 +124,20 @@ int main() {
     assert(inspection.items().front().label == "Inspected button");
     const auto captured = inspection.frame().index;
     ui.setInspector(nullptr);
+    auto movedCapture = std::move(inspection);
+    assert(inspection.items().empty() && inspection.windows().empty() && inspection.animations().empty());
+    assert(movedCapture.frame().index == captured && !movedCapture.items().empty());
+    auto movedDocument = std::move(document);
+    assert(!movedDocument.blocks().empty());
+    ui.renderFrame([]{},[&](Context& frame) {
+        frame.appWindow("Moved Markdown",{},[&] {
+            if (auto notes = frame.scrollArea("Notes",{.size={0,120}}); notes) {
+                const auto empty = document.draw(frame);
+                assert(empty.first == empty.last);
+                movedDocument.draw(frame);
+            }
+        });
+    },[](ImDrawData&){});
     ui.renderFrame([]{},[](Context&){},[](ImDrawData&){});
     assert(inspection.frame().index == captured);
 }

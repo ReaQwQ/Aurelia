@@ -290,6 +290,9 @@ void SvgCache::draw(ImDrawList& list, const SvgHandle& handle, Rect bounds, ImU3
     detail::validateRect(bounds);
     const float width = bounds.width(), height = bounds.height();
     if (!impl_->backend.upload || width == 0 || height == 0 || !(tint & IM_COL32_A_MASK)) return;
+    const auto clipMin = list.GetClipRectMin(), clipMax = list.GetClipRectMax();
+    if (bounds.max.x <= clipMin.x || bounds.max.y <= clipMin.y ||
+        bounds.min.x >= clipMax.x || bounds.min.y >= clipMax.y) return;
     auto* asset = impl_->find(handle);
     if (!asset) return;
 
@@ -298,7 +301,6 @@ void SvgCache::draw(ImDrawList& list, const SvgHandle& handle, Rect bounds, ImU3
     const ImVec2 min{bounds.min.x + (width - fittedWidth) * .5f,
                      bounds.min.y + (height - fittedHeight) * .5f};
     const ImVec2 max{min.x + fittedWidth, min.y + fittedHeight};
-    const auto clipMin = list.GetClipRectMin(), clipMax = list.GetClipRectMax();
     if (min.x >= max.x || min.y >= max.y || max.x <= clipMin.x || max.y <= clipMin.y ||
         min.x >= clipMax.x || min.y >= clipMax.y) return;
     if (!std::isfinite(density.x) || !std::isfinite(density.y) || density.x <= 0 || density.y <= 0)

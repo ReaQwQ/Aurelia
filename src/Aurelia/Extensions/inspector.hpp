@@ -1,5 +1,6 @@
 #pragma once
 #include <Aurelia/widget.hpp>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <span>
@@ -42,14 +43,15 @@ struct Frame {
 
 // Owned by the host. Attach only to an idle context. Keep it alive until detached;
 // the views are valid until the next captured frame and only on the UI thread.
+// Keep the capture at the same address and do not move from it while attached.
 class Capture {
 public:
     explicit Capture(std::size_t itemLimit = 4096, std::size_t windowLimit = 256) noexcept
         : itemLimit_(itemLimit), windowLimit_(windowLimit) {}
-    [[nodiscard]] std::span<const Animation> animations() const noexcept { return {animations_.data(),usedAnimations_}; }
+    [[nodiscard]] std::span<const Animation> animations() const noexcept { return std::span{animations_}.first((std::min)(usedAnimations_,animations_.size())); }
     [[nodiscard]] const Frame& frame() const noexcept { return frame_; }
-    [[nodiscard]] std::span<const Item> items() const noexcept { return {items_.data(),usedItems_}; }
-    [[nodiscard]] std::span<const Window> windows() const noexcept { return {windows_.data(),usedWindows_}; }
+    [[nodiscard]] std::span<const Item> items() const noexcept { return std::span{items_}.first((std::min)(usedItems_,items_.size())); }
+    [[nodiscard]] std::span<const Window> windows() const noexcept { return std::span{windows_}.first((std::min)(usedWindows_,windows_.size())); }
     // Call after ImGui::Render() when the host owns the frame loop.
     void finish(const ImDrawData&) noexcept;
 private:

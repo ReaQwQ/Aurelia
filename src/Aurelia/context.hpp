@@ -722,7 +722,7 @@ private:
         bool dockSpaceOpen = false;
         ImGuiID dockRegion = 0;
     } windows_;
-    struct ScrollState {
+    struct ScrollStorage {
         std::unordered_map<ImGuiID,ScrollAreaState> scrollAreas;
         std::unordered_map<ImGuiID, PanelScrollState> panelScrollStates{};
         std::vector<PanelScrollFrame> panelScrollFrames{};
@@ -730,6 +730,7 @@ private:
     struct ControlState {
         DragEdit dragEdit;
         std::vector<int> selectScratch;
+        std::vector<char> textScratch;
         ImGuiID activeSelect = 0;
         std::uint64_t selectFrame = 0;
         ImGuiID capturingKeybind = 0;

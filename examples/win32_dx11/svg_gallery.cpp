@@ -27,11 +27,6 @@ constexpr GalleryIcon artwork[] = {
 } // namespace
 
 SvgGallery::SvgGallery(Aurelia::AureliaContext& ui) {
-    auto theme = ui.theme();
-    theme.typography.heading *= ui.scale();
-    theme.typography.label *= ui.scale();
-    theme.typography.smallText *= ui.scale();
-    ui.setTheme(theme);
     for (std::size_t i = 0; i < icons_.size(); ++i) {
         std::string source = R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">)";
         source += icons[i].shape;
@@ -49,6 +44,7 @@ bool SvgGallery::draw(Aurelia::AureliaContext& ui) {
     bool back = false;
     ui.window("SVG quality gallery", WindowOptions{
         .bounds = {{12, 12}, {(std::max)(33.0f,display.x-12), (std::max)(33.0f,display.y-12)}},
+        .appearance = {.tint=ui.theme().colors.background,.border=ui.theme().colors.border,.rounding=16*s},
         .draggable = false}, [&] {
         ui.heading("SVG quality gallery");
         back = ImGui::IsKeyPressed(ImGuiKey_Escape) || ui.button("Back to gallery").clicked;

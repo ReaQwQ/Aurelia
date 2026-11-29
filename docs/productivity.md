@@ -14,7 +14,7 @@ Include `<aurelia.hpp>` and link `aurelia::aurelia`. The Win32 Example exposes t
 
 Submit a host-owned `std::span<const Aurelia::Command>` to `routeShortcuts` and `CommandPalette::draw`. Use one router per relevant focus scope. Keyboard shortcuts use ImGui routing, and the palette uses a native popup and its keyboard navigation. The host callbacks execute the commands. `dragSource<T>` and `dropTarget<T>` use a typed, trivially copyable ImGui payload. Choose a distinct type tag and match both ends.
 
-`Aurelia::Utils::EditHistory` belongs to the application. Record an already-applied change and two operations for undo and redo. Group a continuous drag using its initial value and `Response::committed`. An exception from an action leaves the history cursor unchanged. The host is responsible for the exception guarantees of its own mutations.
+`Aurelia::Utils::EditHistory` belongs to the application. Record an already-applied change and two operations for undo and redo. Group a continuous drag using its initial value and `Response::committed`. An exception from an action leaves the history cursor unchanged. The host is responsible for the exception guarantees of its own mutations. Moving a history clears its source. Assignment to a history or moving from it during its callback throws. The host must keep the history alive until the callback returns.
 
 ## Markdown and Inspector
 

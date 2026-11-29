@@ -185,36 +185,43 @@ int main() {
     assert(!checked);
 
     io.ConfigInputTrickleEventQueue = false;
-    std::string text = "A";
-    ImVec2 field{};
-    for (int i=0; i<10; ++i) {
-        if (i==1 || i==5) {
-            io.AddMousePosEvent(field.x,field.y);
-            io.AddMouseButtonEvent(0,true);
-        }
-        if (i==2 || i==6) {
-            io.AddMouseButtonEvent(0,false);
-            io.AddInputCharactersUTF8(i==2 ? "B" : "C");
-        }
-        if (i==3) io.AddKeyEvent(ImGuiKey_Enter,true);
-        if (i==4) io.AddKeyEvent(ImGuiKey_Enter,false);
-        if (i==7) io.AddKeyEvent(ImGuiKey_Escape,true);
-        if (i==8) io.AddKeyEvent(ImGuiKey_Escape,false);
-        render([&] {
-            ui.panel("Text input",[&] {
-                const auto response = ui.textInput("Edit",text);
-                const auto a=ImGui::GetItemRectMin(), b=ImGui::GetItemRectMax();
-                field={b.x-8,(a.y+b.y)*0.5f};
-                if (response.changed != (i==2 || i==6 || i==7) || response.committed != (i==3)) {
-                    std::fprintf(stderr,"text frame %d: changed=%d committed=%d active=%d value=%s\n",
-                        i,response.changed,response.committed,response.active,text.c_str());
-                    std::exit(1);
-                }
-                assert(!response.clicked);
+    for (std::size_t capacity : {256u,4096u}) {
+        std::string text = "A";
+        ImVec2 field{};
+        for (int i=0; i<10; ++i) {
+            if (i==1 || i==5) {
+                io.AddMousePosEvent(field.x,field.y);
+                io.AddMouseButtonEvent(0,true);
+            }
+            if (i==2 || i==6) {
+                io.AddMouseButtonEvent(0,false);
+                io.AddInputCharactersUTF8(i==2 ? "B" : "C");
+            }
+            if (i==3) io.AddKeyEvent(ImGuiKey_Enter,true);
+            if (i==4) io.AddKeyEvent(ImGuiKey_Enter,false);
+            if (i==7) io.AddKeyEvent(ImGuiKey_Escape,true);
+            if (i==8) io.AddKeyEvent(ImGuiKey_Escape,false);
+            render([&] {
+                ui.panel("Text input",[&] {
+                    const auto response = ui.textInput("Edit",&text,{.maxBytes=capacity});
+                    const auto a=ImGui::GetItemRectMin(), b=ImGui::GetItemRectMax();
+                    field={b.x-8,(a.y+b.y)*0.5f};
+                    if (response.changed != (i==2 || i==6 || i==7) || response.committed != (i==3)) {
+                        std::fprintf(stderr,"text frame %d: changed=%d committed=%d active=%d value=%s\n",
+                            i,response.changed,response.committed,response.active,text.c_str());
+                        std::exit(1);
+                    }
+                    assert(!response.clicked);
+                });
             });
-        });
+        }
+        assert(text == "AB");
+        // Give the next fixture an independent click sequence.
+        const float step = io.DeltaTime;
+        io.DeltaTime = io.MouseDoubleClickTime + step;
+        render([] {});
+        io.DeltaTime = step;
     }
-    assert(text == "AB");
 
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigNavCursorVisibleAlways = true;

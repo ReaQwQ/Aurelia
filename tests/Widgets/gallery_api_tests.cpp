@@ -56,8 +56,15 @@ int main() {
                     assert(checked == (i>=3));
                     assert(!ui.button("Export",{.disabled=true}));
                     disabledPosition = center();
+                    const auto* drawList = ImGui::GetWindowDrawList();
+                    const int beforeBusy = drawList->VtxBuffer.Size;
                     assert(!ui.button("Synchronizing",{.loading=true}));
                     busyPosition = center();
+                    if (i == 0) {
+                        const int beforeSpinnerOnly = drawList->VtxBuffer.Size;
+                        assert(!ui.button("##spinner-only",{.loading=true}));
+                        assert(beforeSpinnerOnly-beforeBusy > drawList->VtxBuffer.Size-beforeSpinnerOnly);
+                    }
                     ui.separator();
                     ui.spacer(4);
                     ui.progressBar(0.75f,"Storage");

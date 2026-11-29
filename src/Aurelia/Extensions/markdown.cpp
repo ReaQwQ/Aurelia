@@ -134,6 +134,7 @@ void Document::setSource(std::string_view markdown) {
 
 Layout::VisibleRange Document::draw(AureliaContext& ui, void (*link)(void*,std::string_view), void* user) {
     (void)ui.frameInfo();
+    if (blocks_.empty()) return {};
     const float width = (std::max)(1.0f,ImGui::GetContentRegionAvail().x);
     const float spacing = ImGui::GetStyle().ItemSpacing.y;
     const float density = ImGui::GetStyle().FontScaleDpi * ImGui::GetStyle().FontScaleMain;
@@ -160,7 +161,7 @@ Layout::VisibleRange Document::draw(AureliaContext& ui, void (*link)(void*,std::
         width_=width; fonts_=fonts; fontSizes_=sizes; density_=density; spacing_=spacing; linksEnabled_=bool(link);
     }
     // Defer host callbacks until the draw traversal no longer borrows the document.
-    std::optional<std::string> activated;
+    const std::string* activated = nullptr;
     const auto range = Layout::VirtualList(*rows_,{},[&](int i) {
         const auto& block = blocks_[i];
         auto fontScope = ui.font(roles[role(block)]);
@@ -179,14 +180,19 @@ Layout::VisibleRange Document::draw(AureliaContext& ui, void (*link)(void*,std::
             for (const auto& item : block.links) {
                 ImGui::PushID(id++);
                 if (ImGui::SmallButton(item.label.empty() ? "Open link" : item.label.c_str()))
-                    activated = item.destination;
+                    activated = &item.destination;
                 ImGui::PopID();
             }
             ImGui::PopID();
         }
         if (margin > 0) ImGui::Unindent(margin);
     });
-    if (activated) link(user,*activated);
+    if (activated) {
+        // Copy only after all native scopes are closed. A callback may replace
+        // the document, so the destination must survive independently.
+        const std::string destination(*activated);
+        link(user,destination);
+    }
     return range;
 }
 

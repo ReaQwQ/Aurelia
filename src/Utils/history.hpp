@@ -10,6 +10,26 @@ namespace Aurelia::Utils {
 class EditHistory {
 public:
     using Action = std::function<void()>;
+    EditHistory() = default;
+    EditHistory(const EditHistory& other) : entries_(other.entries_), cursor_(other.cursor_) {}
+    EditHistory(EditHistory&& other) { *this = std::move(other); }
+    EditHistory& operator=(const EditHistory& other) {
+        if (this == &other) return *this;
+        requireIdle();
+        EditHistory copy(other);
+        entries_.swap(copy.entries_);
+        cursor_ = copy.cursor_;
+        return *this;
+    }
+    EditHistory& operator=(EditHistory&& other) {
+        if (this == &other) return *this;
+        requireIdle();
+        other.requireIdle();
+        entries_ = std::move(other.entries_);
+        cursor_ = std::exchange(other.cursor_,0);
+        other.entries_.clear();
+        return *this;
+    }
     void record(Action revert, Action reapply) {
         requireIdle();
         if (!revert || !reapply) throw std::invalid_argument("Aurelia: history needs both actions");

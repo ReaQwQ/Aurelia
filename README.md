@@ -11,7 +11,7 @@ Dear ImGui ベースの C++20 UI ライブラリです。ウィンドウやコ�
 
 ## 導入
 
-次の CPM 例は公開済みの v0.3.0 を取得します。手元の v0.4 開発版は `add_subdirectory` または CPM の `SOURCE_DIR` で指定します。
+次の CPM 例は v0.4.0 を取得します。手元の作業ツリーは `add_subdirectory` または CPM の `SOURCE_DIR` で指定できます。
 
 CMake 3.21 以上が必要です。あらかじめ [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) をプロジェクトに置きます。
 
@@ -20,13 +20,13 @@ include(cmake/CPM.cmake)
 CPMAddPackage(
     NAME Aurelia
     GITHUB_REPOSITORY ReaQwQ/Aurelia
-    VERSION 0.3.0
-    GIT_TAG v0.3.0
+    VERSION 0.4.0
+    GIT_TAG v0.4.0
 )
 target_link_libraries(MyApp PRIVATE aurelia::aurelia)
 ```
 
-FetchContent、add_subdirectory、インストール済みパッケージの find_package にも対応しています。[組み込みガイド](docs/integration.md) · [v0.2.0 からの移行](docs/migration-0.3.md)
+FetchContent、add_subdirectory、インストール済みパッケージの find_package にも対応しています。[組み込みガイド](docs/integration.md) · [v0.3.0 からの移行](docs/migration-0.4.md)
 
 Aurelia は静的ライブラリです。既定では Dear ImGui v1.92.9b を取得します。アプリがすでに ImGui を使っている場合は、ターゲットを定義してから `set(AURELIA_IMGUI_TARGET my_imgui)` を上の `CPMAddPackage` の前に置きます。依存ライブラリとして追加すると、サンプルとテストは既定で無効です。
 

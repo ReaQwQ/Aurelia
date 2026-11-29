@@ -26,20 +26,21 @@ ImU32 blend(ImU32 a, ImU32 b, float t) {
 void drawText(PaintContext& ctx, std::string_view value, Rect bounds, ImU32 color,
               FontRole role, float unscaledSize, bool center, bool wrap = false) {
     if (value.empty() || bounds.width() <= 0 || bounds.height() <= 0) return;
-    ImGui::PushFont(ctx.fonts.get(role), unscaledSize);
+    const auto lo = ctx.drawList.GetClipRectMin();
+    const auto hi = ctx.drawList.GetClipRectMax();
+    const ImVec4 clip{(std::max)(bounds.min.x,lo.x),(std::max)(bounds.min.y,lo.y),
+                      (std::min)(bounds.max.x,hi.x),(std::min)(bounds.max.y,hi.y)};
+    if (clip.x >= clip.z || clip.y >= clip.w) return;
     const float wrapWidth = wrap ? bounds.width()-2*ctx.scale : 0.0f;
-    if (wrap && wrapWidth <= 0) { ImGui::PopFont(); return; }
+    if (wrap && wrapWidth <= 0) return;
+    ImGui::PushFont(ctx.fonts.get(role), unscaledSize);
     const auto* end = value.data()+value.size();
     const ImVec2 measured = ImGui::CalcTextSize(value.data(),end,false,wrapWidth > 0 ? wrapWidth : -1.0f);
     const float x = center ? bounds.min.x + (std::max)(0.0f,(bounds.width() - measured.x) * 0.5f)
                            : bounds.min.x + 2.0f * ctx.scale;
     const float y = detail::centeredTextTop(bounds.min.y,bounds.height(),measured.y);
-    ctx.drawList.PushClipRect(bounds.min, bounds.max, true);
-    if (wrap)
-        ctx.drawList.AddText(ImGui::GetFont(),ImGui::GetFontSize(),{x,y},color,value.data(),end,wrapWidth);
-    else
-        ctx.Draw<Shape::Text>(TextGeometry{{x,y},value},Fill{color});
-    ctx.drawList.PopClipRect();
+    // Clip glyphs locally; keep the shared window scissor and batch adjacent items.
+    ctx.drawList.AddText(ImGui::GetFont(),ImGui::GetFontSize(),{x,y},color,value.data(),end,wrapWidth,&clip);
     ImGui::PopFont();
 }
 
@@ -81,7 +82,8 @@ void button(PaintContext& ctx, const ButtonPaintData& data) {
             Stroke{m.borderWidth*ctx.scale,c.border},Rounded{radius});
     focus(ctx,data.bounds,data.interaction.focused,radius);
     const auto color = disabled ? c.disabled : primary ? c.accentForeground : c.text;
-    if (data.options.loading && data.bounds.width() > 26*ctx.scale) {
+    const bool showSpinner = data.options.loading && data.bounds.width() > 26*ctx.scale;
+    if (showSpinner) {
         const float s = ctx.scale;
         const ImVec2 center{data.bounds.min.x+14*s,data.bounds.min.y+data.bounds.height()*0.5f};
         const float start = ctx.theme.motion.enabled
@@ -89,7 +91,8 @@ void button(PaintContext& ctx, const ButtonPaintData& data) {
         ctx.drawList.PathArcTo(center,5*s,start,start+4.5f,12);
         ctx.drawList.PathStroke(c.mutedText,1.6f*s);
     }
-    Rect caption = data.options.loading ? inset(data.bounds,24*ctx.scale) : data.bounds;
+    auto caption = data.bounds;
+    if (showSpinner) caption.min.x += 24*ctx.scale;
     caption.min.x = (std::min)(caption.min.x + data.leadingWidth, caption.max.x);
     drawText(ctx,data.label,caption,color,FontRole::Label,fontSize(ctx,FontRole::Label),true);
 }
@@ -334,10 +337,13 @@ void window(PaintContext& ctx, const WindowPaintData& data) {
         // ImGui owns grip hit testing. Draw our own affordance above the custom
         // opaque window material so the native grip remains visually discoverable.
         const float s=ctx.scale;
+        // At 45 degrees the inside of a rounded corner starts at r - r/sqrt(2).
+        const float corner = (std::min)(radius,0.5f*(std::min)(bounds.width(),bounds.height()));
         for (int i=0;i<3;++i) {
-            const float d=(6.0f+i*4.0f)*s;
-            ctx.drawList.AddLine({bounds.max.x-d,bounds.max.y-4.0f*s},
-                                 {bounds.max.x-4.0f*s,bounds.max.y-d},
+            const float inset = corner*0.293f+(3.0f+i*3.0f)*s;
+            const float half = (2.0f+i*2.0f)*s;
+            ctx.drawList.AddLine({bounds.max.x-inset-half,bounds.max.y-inset+half},
+                                 {bounds.max.x-inset+half,bounds.max.y-inset-half},
                                  ctx.theme.colors.mutedText,1.0f*s);
         }
     }
@@ -387,8 +393,9 @@ void colorPicker(PaintContext& ctx, const ColorPickerPaintData& data) {
     const ImVec2 inset{5*ctx.scale,4*ctx.scale};
     auto color = data.color;
     if (data.disabled) color.w *= 0.45f;
-    detail::colorSwatch(draw,{{field.min.x+inset.x,field.min.y+inset.y},
-                             {field.max.x-inset.x,field.max.y-inset.y}},color,ctx.theme,ctx.scale);
+    const Rect swatch{{field.min.x+inset.x,field.min.y+inset.y},
+                      {field.max.x-inset.x,field.max.y-inset.y}};
+    detail::colorSwatch(draw,swatch,color,ctx.scale,(std::max)(0.0f,rounding-inset.x));
     const ImU32 border = data.interaction.focused || data.open ? colors.focus :
                         data.appearance.border ? data.appearance.border : colors.border;
     draw.AddRect(field.min,field.max,ImGui::GetColorU32(border),rounding);
@@ -407,6 +414,15 @@ RendererRegistry makeDefaultRenderers() {
 }
 
 namespace detail {
+void colorSwatch(ImDrawList& draw, Rect swatch, ImVec4 color, float scale, float rounding) {
+    if (swatch.width() <= 0 || swatch.height() <= 0) return;
+    if (color.w >= 1.0f)
+        draw.AddRectFilled(swatch.min,swatch.max,ImGui::GetColorU32(color),rounding);
+    else
+        ImGui::RenderColorRectWithAlphaCheckerboard(&draw,swatch.min,swatch.max,
+            ImGui::ColorConvertFloat4ToU32(color),6.0f*scale,{},rounding);
+}
+
 template<class Data>
 bool isStock(const std::function<void(PaintContext&,const Data&)>& renderer,
              void (*stock)(PaintContext&,const Data&)) {

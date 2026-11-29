@@ -8,6 +8,7 @@
 #include <d3d11.h>
 #include <dxgi1_5.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
 #include <aurelia.hpp>
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <exception>
 #include <utility>
 #include <cstdint>
 #include <cmath>
@@ -44,13 +46,21 @@ UINT swapFlags = 0;
 HANDLE frameReady = nullptr;
 bool tearingSupported = false;
 bool modalSizing = false;
+bool mainHidden = true;
 constexpr UINT_PTR redrawTimer = 1;
-const std::function<void()>* redraw = nullptr;
+const std::function<void(bool)>* redraw = nullptr;
 bool recordInput = false;
-struct InputStamp { LONGLONG dispatched = 0, posted = 0; };
+struct InputStamp { LONGLONG dispatched = 0, posted = 0; bool replay = false; };
+// Only the explicit timing fixture accepts synthetic slider events.
+constexpr UINT replayMouseMessage = WM_APP + 42;
+struct ReplayInput { InputStamp stamp; float fraction; UINT action; };
+std::array<ReplayInput,32> replayEvents{};
+std::size_t replayCount = 0;
+bool replayEnabled = false;
 InputStamp newestInput;
 LONGLONG telemetryFrequency = 0;
 Aurelia::Renderer::Extent renderSize{};
+float windowScale = 1.0f;
 
 LONGLONG qpc() {
     LARGE_INTEGER counter{};
@@ -58,24 +68,28 @@ LONGLONG qpc() {
     return counter.QuadPart;
 }
 
-// Profiling is opt-in. Never wait for a timestamp in the render loop.
+// Profiling is opt-in. Bracket submitted GPU work without spanning CPU UI
+// construction, the message pump, or either swap chain's Present.
+enum class GpuPass : unsigned { Main, Secondary, Effects, Acquire, Count };
+
 class GpuTiming {
 public:
     bool open() {
         output_.open("aurelia-gpu-timing.csv");
         if (!output_) return false;
-        output_ << "frame,gpu_ms\n";
+        output_ << "frame,pass,gpu_ms\n";
         for (auto& sample : samples_)
             if (!create(D3D11_QUERY_TIMESTAMP_DISJOINT,sample.frequency) ||
                 !create(D3D11_QUERY_TIMESTAMP,sample.first) ||
                 !create(D3D11_QUERY_TIMESTAMP,sample.last)) return false;
         return true;
     }
-    void begin(long frame) {
-        collect();
-        auto& sample = samples_[frame % samples_.size()];
+    void begin(long frame, GpuPass pass) {
+        const auto index = static_cast<unsigned>(pass);
+        auto& sample = samples_[(frame % 32)*passCount+index];
         if (sample.pending) return;
         sample.frame = frame;
+        sample.pass = index;
         active_ = &sample;
         deviceContext->Begin(sample.frequency.Get());
         deviceContext->End(sample.first.Get());
@@ -95,7 +109,7 @@ public:
             if (!read(sample.frequency,frequency) || !read(sample.first,first) || !read(sample.last,last)) continue;
             sample.pending = false;
             if (!frequency.Disjoint && frequency.Frequency && last >= first)
-                output_ << sample.frame << ',' << (double(last-first)*1000.0/frequency.Frequency) << '\n';
+                output_ << sample.frame << ',' << sample.pass << ',' << (double(last-first)*1000.0/frequency.Frequency) << '\n';
         }
     }
 private:
@@ -103,6 +117,7 @@ private:
     struct Sample {
         Query frequency, first, last;
         long frame = 0;
+        unsigned pass = 0;
         bool pending = false;
     };
     static bool create(D3D11_QUERY kind, Query& query) {
@@ -113,7 +128,8 @@ private:
     static bool read(const Query& query, T& data) {
         return deviceContext->GetData(query.Get(),&data,sizeof(data),D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
     }
-    std::array<Sample,32> samples_{};
+    static constexpr auto passCount = static_cast<unsigned>(GpuPass::Count);
+    std::array<Sample,32*passCount> samples_{};
     Sample* active_ = nullptr;
     std::ofstream output_;
 };
@@ -313,6 +329,16 @@ bool blurReadbackSmoke(Aurelia::Renderer::D3D11::BlurResources& blur,
 
 LRESULT WINAPI windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     // The platform backend must receive input before the application's handler.
+    if (msg == replayMouseMessage && replayEnabled) {
+        const auto now = qpc();
+        const auto posted = static_cast<LONGLONG>(wparam);
+        if (replayCount < replayEvents.size() && posted > 0 && posted <= now &&
+            now-posted <= 2*telemetryFrequency && HIWORD(lparam) <= 2) {
+            replayEvents[replayCount++] = {{now,posted,true},
+                (std::min)(1.0f,LOWORD(lparam)/10000.0f),HIWORD(lparam)};
+        }
+        return 0;
+    }
     if (recordInput && (msg == WM_MOUSEMOVE || msg == WM_NCMOUSEMOVE || msg == WM_MOUSEWHEEL ||
                         msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_KEYDOWN)) {
         const auto now = qpc();
@@ -338,20 +364,31 @@ LRESULT WINAPI windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         return 0;
     case WM_TIMER:
         if (wparam == redrawTimer && modalSizing && redraw) {
-            if (!frameReady || WaitForSingleObject(frameReady,0) == WAIT_OBJECT_0) (*redraw)();
+            (*redraw)(true);
             return 0;
         }
         break;
     case WM_DPICHANGED: {
+        windowScale = static_cast<float>(LOWORD(wparam))/USER_DEFAULT_SCREEN_DPI;
         const auto& rect = *reinterpret_cast<const RECT*>(lparam);
         SetWindowPos(hwnd,nullptr,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
                      SWP_NOACTIVATE | SWP_NOZORDER);
         return 0;
     }
+    case WM_WINDOWPOSCHANGED: {
+        const auto& pos = *reinterpret_cast<const WINDOWPOS*>(lparam);
+        if (pos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
+            mainHidden = !IsWindowVisible(hwnd);
+        // DefWindowProc still needs to dispatch WM_SIZE and WM_MOVE.
+        break;
+    }
     case WM_SIZE:
         if (wparam != SIZE_MINIMIZED && swapChain) {
             pendingWidth = LOWORD(lparam);
             pendingHeight = HIWORD(lparam);
+            if (modalSizing && redraw && pendingWidth && pendingHeight &&
+                (pendingWidth != renderSize.width || pendingHeight != renderSize.height))
+                (*redraw)(true);
         }
         return 0;
     case WM_SYSCOMMAND:
@@ -409,7 +446,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         UnregisterClassW(wc.lpszClassName, instance);
         return 1;
     }
-    // Draw the scene before ImGui so it can serve as the blurred backdrop.
+    windowScale = ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
+    // Cache the blurred texture behind the UI; the scene itself is an ImGui background image.
     Aurelia::Renderer::D3D11::BlurResources blurResources;
     DemoBackdrop scene;
     std::string effectError;
@@ -469,6 +507,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     }
     if (!smokeMode && !captureMode) {
         ShowWindow(hwnd, SW_SHOWDEFAULT);
+        mainHidden = !IsWindowVisible(hwnd);
         UpdateWindow(hwnd);
     }
 
@@ -531,8 +570,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         demo.requestSvg(showSvg);
         demo.requestInspector(has(L"--inspector"));
         const auto theme = has(L"--light") ? Aurelia::ThemePreset::ModernLight :
+            has(L"--dark") ? Aurelia::ThemePreset::ModernDark :
             has(L"--minimal") ? Aurelia::ThemePreset::Minimal :
-            has(L"--glass") ? Aurelia::ThemePreset::Glass : Aurelia::ThemePreset::ModernDark;
+            has(L"--glass") ? Aurelia::ThemePreset::Glass : Aurelia::ThemePreset::ModernLight;
         demo.configureShowcase(capturePage,theme,uiScale,has(L"--workbench"),blurEnabled);
         const int auditControl = captureMode ? static_cast<int>(number(L"--audit-control=",0)) : 0;
         if (auditControl) demo.captureControls(auditControl);
@@ -541,23 +581,39 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         bool running = true;
         int smokeFrames = 0;
         int captureFrame = 0;
+        const bool mainFirst = !has(L"--ab-secondary-first");
+        const bool waitFirst = !has(L"--ab-pump-first");
+        const bool fixedDpi = has(L"--dpi=");
+        const bool noVsync = has(L"--vsync-off");
+        const bool requireViewports = has(L"--require-viewports");
         const auto timingFrames = (std::max)(0L,number(L"--timing-frames=",0));
+        const bool probeTarget = timingFrames && has(L"--ab-target-probe");
         std::ofstream timing;
         LARGE_INTEGER frequency{};
         QueryPerformanceFrequency(&frequency);
         if (timingFrames) {
             timing.open("aurelia-timing.csv");
-            if (timing) timing << "frame,cpu_to_present_ms,submit_interval_ms,present_ms,input_dispatch_to_present_ms,input_message_to_present_ms,modal,blur,vsync,vertices,indices,viewports,result\n";
+            if (timing) timing << "frame,cpu_to_present_ms,submit_interval_ms,present_ms,input_dispatch_to_present_ms,input_message_to_present_ms,modal,blur,vsync,vertices,indices,viewports,result,"
+                "wait_ms,resize_ms,setup_ms,ui_ms,main_draw_ms,platform_update_ms,platform_draw_ms,"
+                "secondary_present_ms,dispatch_to_sample_ms,sample_to_present_ms,frame_cpu_ms,waitable,swap_flags,"
+                "replay_mouse,exposure,main_presented,secondary_presents,"
+                "message_to_dispatch_ms,handle_wait_ms,message_wake_wait_ms,"
+                "gpu_query_collection_ms,occlusion_test_ms,occlusion_test_result,"
+                "main_present_qpc,render_thread_cycles\n";
             else { smokeExitCode = 13; running = false; }
         }
         recordInput = timing.is_open();
+        replayEnabled = recordInput && has(L"--audit-slider-input") && has(L"--workbench");
+        if (replayEnabled) demo.captureControls(6);
         telemetryFrequency = frequency.QuadPart;
         std::optional<GpuTiming> gpuTiming;
         if (recordInput) {
             gpuTiming.emplace();
             if (!gpuTiming->open()) gpuTiming.reset();
         }
-        LONGLONG lastPresent = 0;
+        LONGLONG lastPresent = 0, waitTicks = 0, messageWaitTicks = 0;
+        bool framePermit = false;
+        const auto tick = [] { return recordInput ? qpc() : 0; };
         long samples = 0;
         bool inFrame = false;
         bool occluded = false;
@@ -566,33 +622,74 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         const auto milliseconds = [&](LONGLONG ticks) { return double(ticks)*1000.0/frequency.QuadPart; };
         const auto fail = [&](int code, const char* message) {
             OutputDebugStringA(message);
-            if (smokeMode) std::fprintf(stderr,"%s\n",message);
+            if (smokeMode || recordInput) std::fprintf(stderr,"%s\n",message);
             smokeExitCode = code;
             running = false;
         };
-        const std::function<void()> renderOnce = [&] {
-            if (!running || inFrame || IsIconic(hwnd)) return;
+        const auto hasVisibleSecondary = [&] {
+#ifdef IMGUI_HAS_VIEWPORT
+            if (ui.workspaceFeatures().multiViewport) {
+                const auto& viewports = ImGui::GetPlatformIO().Viewports;
+                for (int i=1; i<viewports.Size; ++i) {
+                    const auto window = static_cast<HWND>(viewports[i]->PlatformHandle);
+                    if (window && IsWindowVisible(window) && !IsIconic(window)) return true;
+                }
+            }
+#endif
+            return false;
+        };
+        const auto mainPaused = [&] {
+            return (mainHidden && !captureMode && !smokeMode) || IsIconic(hwnd);
+        };
+        ImVec2 lastMainDisplay{};
+        const auto renderFrame = [&](bool fromModalLoop) {
+            if (!running || inFrame) return;
+            bool secondaryOnly = mainPaused();
+            if (secondaryOnly && !hasVisibleSecondary()) return;
+            if (fromModalLoop && frameReady && !secondaryOnly && !occluded &&
+                !std::exchange(framePermit,false) &&
+                WaitForSingleObject(frameReady,0) != WAIT_OBJECT_0) return;
             struct FrameGuard {
                 bool& flag;
                 explicit FrameGuard(bool& value) : flag(value) { flag = true; }
                 ~FrameGuard() { flag = false; }
             } guard(inFrame);
-            const LONGLONG start = recordInput ? qpc() : 0;
-            if (occluded) {
-                const auto test = swapChain->Present(0,DXGI_PRESENT_TEST);
-                if (test == DXGI_STATUS_OCCLUDED) return;
-                if (FAILED(test)) { fail(3,"Aurelia: Present test failed"); return; }
-                occluded = false;
+            const auto start = tick();
+            const auto frameWait = std::exchange(waitTicks,0);
+            const auto messageWait = std::exchange(messageWaitTicks,0);
+            ULONG64 cyclesBefore = 0, cyclesAfter = 0;
+            const bool haveCycles = recordInput && QueryThreadCycleTime(GetCurrentThread(),&cyclesBefore);
+            LONGLONG resizeTicks = 0, setupTicks = 0, uiTicks = 0, mainDrawTicks = 0;
+            LONGLONG platformUpdateTicks = 0, platformDrawTicks = 0, secondaryPresentTicks = 0;
+            LONGLONG inputSample = 0, collectTicks = 0, testTicks = 0;
+            std::optional<HRESULT> occlusionStatus;
+            if (gpuTiming) {
+                const auto collectStart = tick();
+                gpuTiming->collect();
+                collectTicks = tick()-collectStart;
             }
-            if (pendingWidth && pendingHeight && GetTickCount64() >= retryResize) {
+            if (occluded && !secondaryOnly) {
+                const auto testStart = tick();
+                const auto test = swapChain->Present(0,DXGI_PRESENT_TEST);
+                if (recordInput) {
+                    testTicks = tick()-testStart;
+                    occlusionStatus = test;
+                }
+                if (FAILED(test)) { fail(3,"Aurelia: Present test failed"); return; }
+                occluded = secondaryOnly = test == DXGI_STATUS_OCCLUDED;
+                if (secondaryOnly && !hasVisibleSecondary()) return;
+            }
+            if (pendingWidth == renderSize.width && pendingHeight == renderSize.height)
+                pendingWidth = pendingHeight = 0;
+            if (!secondaryOnly && pendingWidth && pendingHeight && GetTickCount64() >= retryResize) {
+                const auto resizeStart = tick();
                 deviceContext->OMSetRenderTargets(0, nullptr, nullptr);
-                ID3D11ShaderResourceView* empty = nullptr;
-                deviceContext->PSSetShaderResources(0, 1, &empty);
                 releaseRenderTarget();
                 const UINT width = pendingWidth, height = pendingHeight;
                 const HRESULT resized = swapChain->ResizeBuffers(
                     0, width, height, DXGI_FORMAT_UNKNOWN, swapFlags);
                 if (SUCCEEDED(resized)) {
+                    retryResize = 0;
                     if (pendingWidth == width && pendingHeight == height) pendingWidth = pendingHeight = 0;
                 } else {
                     if (FAILED(device->GetDeviceRemovedReason())) {
@@ -602,10 +699,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                     OutputDebugStringA("Aurelia: resize failed; keeping the old target and retrying");
                     retryResize = GetTickCount64()+120;
                 }
+                if (!mainRtv) createRenderTarget();
+                resizeTicks = tick()-resizeStart;
             }
-            if (!mainRtv) createRenderTarget();
-            if (!mainRtv) { fail(11,"Aurelia: render target could not be created"); return; }
-            const float effectiveScale = has(L"--dpi=") ? uiScale : ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
+            if (!secondaryOnly && !mainRtv && !createRenderTarget()) {
+                fail(11,"Aurelia: render target could not be created");
+                return;
+            }
+            const float effectiveScale = fixedDpi ? uiScale : windowScale;
             demo.setScale(effectiveScale);
             demo.updateWorkspace(ui);
             if (demo.wantsSvg() && !svgGallery) {
@@ -613,7 +714,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 svgGallery.emplace(ui);
             }
             const bool renderSvg = svgGallery && demo.wantsSvg();
-            if (renderSvg) {
+            if (renderSvg && ui.scale() != effectiveScale) {
                 ui.setScale(effectiveScale);
                 ImGui::GetStyle().FontScaleDpi=effectiveScale;
             }
@@ -632,33 +733,58 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 }
             }
 
-            if (gpuTiming) gpuTiming->begin(samples);
             const float clearColor[] = {0.045f, 0.060f, 0.087f, 1.0f};
-            deviceContext->OMSetRenderTargets(1, &mainRtv, nullptr);
-            bool blurSuccessful = false;
-            if (shadersReady) {
-                if (!backdropReady && scene.resize(device,DemoBackdrop::rasterSize,effectError))
-                    backdropReady = blurResources.execute(deviceContext,scene.source(),DemoBackdrop::rasterSize,
-                                                          3.0f,2,effectError);
-                blurSuccessful = backdropReady && blurResources.drawSceneScaled(
-                    deviceContext,scene.source(),mainRtv,DemoBackdrop::rasterSize,renderSize,effectError);
-                if (!blurSuccessful) OutputDebugStringA(effectError.c_str());
+            if (shadersReady && !backdropReady) {
+                if (gpuTiming) gpuTiming->begin(samples,GpuPass::Effects);
+                backdropReady = scene.resize(device,DemoBackdrop::rasterSize,effectError) &&
+                    blurResources.execute(deviceContext,scene.source(),DemoBackdrop::rasterSize,3.0f,2,effectError);
+                if (gpuTiming) gpuTiming->end();
+                if (!backdropReady) OutputDebugStringA(effectError.c_str());
             }
-            if (!blurSuccessful) deviceContext->ClearRenderTargetView(mainRtv,clearColor);
-            if (smokeMode && blurEnabled && !blurSuccessful) {
+            if (smokeMode && blurEnabled && !backdropReady) {
                 fail(7,"Aurelia: background and blur failed");
                 return;
             }
 
             int vertices = 0, indices = 0;
             InputStamp submittedInput{};
-            int viewportCount = 1;
-            const ImTextureID blurred = blurSuccessful
+            std::optional<ImU32> replayEventId;
+            int viewportCount = 1, secondaryPresents = 0;
+            const ImTextureID blurred = backdropReady
                 ? static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(blurResources.output())) : 0;
+            const auto uiStart = tick();
+            setupTicks = uiStart-start-resizeTicks-collectTicks-testTicks;
             ui.renderFrame([&] {
                 ImGui_ImplDX11_NewFrame();
                 ImGui_ImplWin32_NewFrame();
-                if (recordInput) submittedInput = std::exchange(newestInput,InputStamp{});
+                auto& display = ImGui::GetIO().DisplaySize;
+                // Preserve the dockspace geometry while the host surface is paused.
+                if (secondaryOnly) display = lastMainDisplay;
+                else if (display.x > 0 && display.y > 0) lastMainDisplay = display;
+                if (replayEnabled && replayCount) {
+                    const auto track = demo.exposureTrack();
+                    auto& input = *ImGui::GetCurrentContext();
+                    auto& io = ImGui::GetIO();
+                    // Attribute only a single drag move with no earlier event waiting.
+                    const bool unambiguous = replayCount == 1 && replayEvents[0].action == 0 &&
+                                             input.InputEventsQueue.empty();
+                    io.AddFocusEvent(true);
+                    for (std::size_t i=0; i<replayCount && track.width() > 0; ++i) {
+                        const auto& event = replayEvents[i];
+                        const int queued = input.InputEventsQueue.Size;
+                        io.AddMousePosEvent(track.min.x + track.width()*event.fraction,
+                                            (track.min.y+track.max.y)*0.5f);
+                        if (unambiguous && input.InputEventsQueue.Size > queued)
+                            replayEventId = input.InputEventsQueue.back().EventId;
+                        if (event.action) io.AddMouseButtonEvent(0,event.action == 1);
+                    }
+                    replayCount = 0;
+                }
+                if (recordInput) {
+                    inputSample = qpc();
+                    const auto input = std::exchange(newestInput,InputStamp{});
+                    if (!replayEnabled) submittedInput = input;
+                }
                 if (!captureMode) return;
                 auto& io = ImGui::GetIO();
                 io.DeltaTime = 1.0f/60;
@@ -666,10 +792,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 if (renderSvg) action = svgGallery->actionCenter();
                 io.AddMousePosEvent((hover || scrollCapture) && action.x > 0 ? action.x : -FLT_MAX,
                                     (hover || scrollCapture) && action.y > 0 ? action.y : -FLT_MAX);
-                if (scrollCapture && captureFrame == 8) io.AddMouseWheelEvent(0,-14.0f);
+                const int scrollFrame = auditControl == 5 ? 18 : 8;
+                if (scrollCapture && captureFrame == scrollFrame) io.AddMouseWheelEvent(0,-14.0f);
                 if (has(L"--animate") && captureFrame == 8) demo.setAnimationTarget();
                 if (has(L"--focus") && captureFrame == 5) demo.requestActionFocus();
-                if ((auditControl == 1 || auditControl == 4) && captureFrame >= 8 && captureFrame <= 10) {
+                if ((auditControl == 1 || auditControl == 4 || auditControl == 5) && captureFrame >= 8 && captureFrame <= 10) {
                     const auto field = demo.controlCenter();
                     io.AddMousePosEvent(field.x,field.y);
                     if (captureFrame == 9) io.AddMouseButtonEvent(0,true);
@@ -685,17 +812,38 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 if (auditControl == 1 && has(L"--audit-nav") &&
                     (captureFrame == 18 || captureFrame == 19))
                     io.AddKeyEvent(ImGuiKey_DownArrow,captureFrame==18);
+                if (auditControl == 6 && captureFrame >= 8 && captureFrame <= 16) {
+                    const auto track = demo.exposureTrack();
+                    const bool outside = captureFrame >= 11;
+                    io.AddMousePosEvent(track.min.x+track.width()*(outside ? .92f : .22f),
+                        (track.min.y+track.max.y)*.5f+(outside ? 24*effectiveScale : 0));
+                    if (captureFrame == 9) io.AddMouseButtonEvent(0,true);
+                    if (captureFrame == 16) io.AddMouseButtonEvent(0,false);
+                }
                 if (pressed && captureFrame == captureAt-2)
                     io.AddMouseButtonEvent(0,true);
                 if (captureFrame == 3 && (has(L"--popup") || has(L"--modal")))
                     demo.openCaptureOverlay(has(L"--modal"));
             }, [&](Aurelia::AureliaContext& frame) {
+                if (replayEventId) {
+                    const auto& consumed = ImGui::GetCurrentContext()->InputEventsTrail;
+                    if (std::any_of(consumed.begin(),consumed.end(),[&](const ImGuiInputEvent& event) {
+                        return event.EventId == *replayEventId;
+                    })) submittedInput = replayEvents[0].stamp;
+                }
+                if (backdropReady && !secondaryOnly) {
+                    const auto* viewport = ImGui::GetMainViewport();
+                    const ImVec2 origin = viewport->Pos;
+                    ImGui::GetBackgroundDrawList()->AddImage(
+                        static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(scene.source())),
+                        origin,{origin.x+viewport->Size.x,origin.y+viewport->Size.y});
+                }
                 if (renderSvg) {
                     if (svgGallery->draw(frame)) demo.requestSvg(false);
                 } else {
                     demo.draw(frame,blurred);
                 }
-                if (has(L"--require-viewports") && frame.workspaceFeatures().multiViewport) {
+                if (requireViewports && frame.workspaceFeatures().multiViewport) {
                     const float right = ImGui::GetMainViewport()->WorkSize.x;
                     frame.appWindow("Secondary viewport smoke",
                         {.position=ImVec2{right+36,48},.size={238,145},.dockable=false},[&] {
@@ -712,18 +860,61 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                     frame.foreground().text({18,y+3},label,IM_COL32_WHITE);
                 }
             }, [&](ImDrawData& data) {
-                if (!data.Valid) return;
+                const auto drawStart = tick();
+                uiTicks = drawStart-uiStart;
+                if (!data.Valid || secondaryOnly) return;
                 vertices = data.TotalVtxCount;
                 indices = data.TotalIdxCount;
+                const bool clear = !backdropReady || data.DisplaySize.x*data.FramebufferScale.x != renderSize.width ||
+                    data.DisplaySize.y*data.FramebufferScale.y != renderSize.height;
+                if (clear || probeTarget) {
+                    if (gpuTiming) gpuTiming->begin(samples,GpuPass::Acquire);
+                    deviceContext->ClearRenderTargetView(mainRtv,clearColor);
+                    if (gpuTiming) gpuTiming->end();
+                }
+                if (gpuTiming) gpuTiming->begin(samples,GpuPass::Main);
                 deviceContext->OMSetRenderTargets(1, &mainRtv, nullptr);
                 ImGui_ImplDX11_RenderDrawData(&data);
+                if (gpuTiming) gpuTiming->end();
+                mainDrawTicks = tick()-drawStart;
             });
+            const auto presentSecondary = [&] {
+#ifdef IMGUI_HAS_VIEWPORT
+                if (viewportCount < 2) return;
+                const auto startPresent = tick();
+                auto& platform = ImGui::GetPlatformIO();
+                for (int i=1; i<platform.Viewports.Size; ++i) {
+                    auto* viewport = platform.Viewports[i];
+                    if (viewport->Flags & ImGuiViewportFlags_IsMinimized) continue;
+                    if (platform.Platform_SwapBuffers) platform.Platform_SwapBuffers(viewport,nullptr);
+                    if (platform.Renderer_SwapBuffers) {
+                        platform.Renderer_SwapBuffers(viewport,nullptr);
+                        ++secondaryPresents;
+                    }
+                }
+                secondaryPresentTicks = tick()-startPresent;
+#endif
+            };
 #ifdef IMGUI_HAS_VIEWPORT
             if (ui.workspaceFeatures().multiViewport) {
+                const auto updateStart = tick();
                 ImGui::UpdatePlatformWindows();
-                ImGui::RenderPlatformWindowsDefault();
-                const auto& viewports = ImGui::GetPlatformIO().Viewports;
+                const auto drawStart = tick();
+                platformUpdateTicks = drawStart-updateStart;
+                auto& platform = ImGui::GetPlatformIO();
+                const auto& viewports = platform.Viewports;
                 viewportCount = viewports.Size;
+                if (viewportCount > 1) {
+                    if (gpuTiming) gpuTiming->begin(samples,GpuPass::Secondary);
+                    for (int i=1; i<viewports.Size; ++i) {
+                        auto* viewport = viewports[i];
+                        if (viewport->Flags & ImGuiViewportFlags_IsMinimized) continue;
+                        if (platform.Platform_RenderWindow) platform.Platform_RenderWindow(viewport,nullptr);
+                        if (platform.Renderer_RenderWindow) platform.Renderer_RenderWindow(viewport,nullptr);
+                    }
+                    if (gpuTiming) gpuTiming->end();
+                }
+                platformDrawTicks = tick()-drawStart;
                 if (smokeMode || recordInput) {
                     for (int i=1; i<viewports.Size; ++i) {
                         const auto* data = viewports[i]->DrawData;
@@ -735,10 +926,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 }
             }
 #endif
-            if (gpuTiming) gpuTiming->end();
+            // Present the main window before a secondary swap chain can block its submission.
+            if (!mainFirst || captureMode) presentSecondary();
             if (renderSvg) ui.svg().finishFrame();
             if (smokeMode && smokeFrames >= 2 && (vertices <= 0 ||
-                (has(L"--require-viewports") && viewportCount < 2))) {
+                (requireViewports && viewportCount < 2))) {
                 fail(2,"Aurelia: expected populated main or secondary draw data");
                 return;
             }
@@ -749,20 +941,45 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 return;
             }
             const UINT interval = !smokeMode && !captureMode && !modalSizing &&
-                                  !has(L"--vsync-off") && demo.vsyncEnabled() ? 1 : 0;
+                                  !noVsync && demo.vsyncEnabled() ? 1 : 0;
             const UINT flags = !interval && tearingSupported ? DXGI_PRESENT_ALLOW_TEARING : 0;
             const auto before = recordInput ? qpc() : 0;
-            const HRESULT result = swapChain->Present(interval,flags);
+            const HRESULT result = secondaryOnly ? S_OK : swapChain->Present(interval,flags);
+            const auto after = tick();
+            if (mainFirst && SUCCEEDED(result)) presentSecondary();
             if (recordInput) {
-                const auto after = qpc();
+                const bool measuredCycles = haveCycles && QueryThreadCycleTime(GetCurrentThread(),&cyclesAfter);
                 timing << samples << ',' << milliseconds(before-start) << ','
                        << (lastPresent ? milliseconds(before-lastPresent) : 0) << ','
                        << milliseconds(after-before) << ',';
-                if (submittedInput.dispatched) timing << milliseconds(before-submittedInput.dispatched);
+                if (!secondaryOnly && submittedInput.dispatched) timing << milliseconds(before-submittedInput.dispatched);
                 timing << ',';
-                if (submittedInput.posted) timing << milliseconds(before-submittedInput.posted);
-                timing << ',' << modalSizing << ',' << blurSuccessful << ',' << interval << ','
-                       << vertices << ',' << indices << ',' << viewportCount << ',' << result << '\n';
+                if (!secondaryOnly && submittedInput.posted) timing << milliseconds(before-submittedInput.posted);
+                timing << ',' << modalSizing << ',' << backdropReady << ',' << interval << ','
+                       << vertices << ',' << indices << ',' << viewportCount << ',' << result << ','
+                       << milliseconds(frameWait) << ',' << milliseconds(resizeTicks) << ','
+                       << milliseconds(setupTicks) << ',' << milliseconds(uiTicks) << ','
+                       << milliseconds(mainDrawTicks) << ',' << milliseconds(platformUpdateTicks) << ','
+                       << milliseconds(platformDrawTicks) << ',' << milliseconds(secondaryPresentTicks) << ',';
+                if (!secondaryOnly && submittedInput.dispatched) timing << milliseconds(inputSample-submittedInput.dispatched);
+                timing << ',';
+                if (!secondaryOnly && submittedInput.dispatched) timing << milliseconds(before-inputSample);
+                timing << ',' << milliseconds(setupTicks+uiTicks+mainDrawTicks+platformUpdateTicks+platformDrawTicks)
+                       << ',' << (frameReady != nullptr) << ',' << swapFlags
+                       << ',' << submittedInput.replay << ',' << demo.previewExposure()
+                       << ',' << !secondaryOnly << ',' << secondaryPresents << ',';
+                if (!secondaryOnly && submittedInput.posted)
+                    timing << milliseconds(submittedInput.dispatched-submittedInput.posted);
+                timing << ',' << milliseconds(frameWait-messageWait) << ',' << milliseconds(messageWait)
+                       << ',' << milliseconds(collectTicks) << ',';
+                if (occlusionStatus) timing << milliseconds(testTicks);
+                timing << ',';
+                if (occlusionStatus) timing << *occlusionStatus;
+                timing << ',';
+                if (!secondaryOnly) timing << before;
+                timing << ',';
+                if (measuredCycles && cyclesAfter >= cyclesBefore) timing << cyclesAfter-cyclesBefore;
+                timing << '\n';
                 lastPresent = before;
                 if (++samples >= timingFrames) running = false;
             }
@@ -774,28 +991,63 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 return;
             }
             if (smokeMode && ++smokeFrames >= 3) running = false;
-            if (!smokeMode && !captureMode && result == DXGI_STATUS_OCCLUDED) occluded = true;
+            if (!secondaryOnly && !smokeMode && !captureMode && result == DXGI_STATUS_OCCLUDED)
+                occluded = true;
+        };
+        const std::function<void(bool)> renderOnce = [&](bool fromModalLoop) {
+            try {
+                renderFrame(fromModalLoop);
+            } catch (const std::exception& error) {
+                fail(14,error.what());
+            }
         };
         redraw = &renderOnce;
-        while (running) {
+        const auto pumpMessages = [&] {
             MSG msg{};
             while (running && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_QUIT) { running = false; break; }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+        };
+        ULONGLONG nextPausedFrame = 0;
+        while (running) {
+            const bool pacing = frameReady && !smokeMode && !captureMode && !mainPaused() && !occluded;
+            if (!waitFirst || !pacing) pumpMessages();
             if (!running) break;
-            if (IsIconic(hwnd) || occluded) {
-                MsgWaitForMultipleObjectsEx(0,nullptr,50,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            if (mainPaused() || occluded) {
+                const auto now = GetTickCount64();
+                if (now < nextPausedFrame) {
+                    const auto timeout = static_cast<DWORD>(nextPausedFrame-now);
+                    MsgWaitForMultipleObjectsEx(0,nullptr,timeout,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+                    continue;
+                }
+                nextPausedFrame = now + (hasVisibleSecondary() ? 16 : 50);
             } else if (frameReady && !smokeMode && !captureMode) {
+                const auto waitStart = tick();
                 const auto ready = MsgWaitForMultipleObjectsEx(1,&frameReady,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
-                if (ready == WAIT_OBJECT_0+1) continue;
+                const auto waited = tick()-waitStart;
+                waitTicks += waited;
+                if (ready == WAIT_OBJECT_0+1) {
+                    messageWaitTicks += waited;
+                    if (waitFirst && pacing) pumpMessages();
+                    continue;
+                }
                 if (ready != WAIT_OBJECT_0) { fail(12,"Aurelia: frame wait failed"); break; }
+                if (waitFirst) {
+                    // Both the frame handle and new input can be ready. Read that
+                    // input before NewFrame and let a nested modal loop use this permit.
+                    framePermit = true;
+                    pumpMessages();
+                    if (!running) break;
+                    if (!std::exchange(framePermit,false)) continue;
+                }
             }
-            renderOnce();
+            renderOnce(false);
         }
         redraw = nullptr;
         if (gpuTiming) gpuTiming->collect();
+        replayEnabled = false;
         recordInput = false;
     }
     ImGui_ImplDX11_Shutdown();
